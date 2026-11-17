@@ -14,7 +14,7 @@ import {
   Sparkles,
   RotateCcw,
 } from 'lucide-react';
-import { StampConfig, stampPdfDocument } from '../utils/pdfStamper';
+import { StampConfig, ExtraTextStamp, stampPdfDocument } from '../utils/pdfStamper';
 import { loadPdfDocument, renderPdfPageToCanvas } from '../utils/pdfRenderer';
 import { CategorizedDocumentInfo } from '../types/documentMetadata';
 import {
@@ -34,6 +34,7 @@ interface DownloadModalProps {
   totalPages: number;
   currentPage: number;
   stamp: StampConfig;
+  extraTexts?: ExtraTextStamp[];
   metadata?: CategorizedDocumentInfo;
   pdfSubject?: string;
   isProcessing: boolean;
@@ -53,6 +54,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   totalPages,
   currentPage,
   stamp,
+  extraTexts = [],
   metadata,
   pdfSubject,
   isProcessing,
@@ -146,7 +148,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
       if (!sourceBytes) return;
       setIsPreviewLoading(true);
       try {
-        const stampedBytes = await stampPdfDocument(sourceBytes.slice(0), stamp);
+        const stampedBytes = await stampPdfDocument(sourceBytes.slice(0), stamp, extraTexts);
         if (!isMounted) return;
 
         const stampedPdf = await loadPdfDocument(stampedBytes);
@@ -186,7 +188,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
         }
       }
     };
-  }, [isOpen, pdfBytes, stamp, previewPageNumber, previewScale]);
+  }, [isOpen, pdfBytes, stamp, extraTexts, previewPageNumber, previewScale]);
 
   if (!isOpen) return null;
 

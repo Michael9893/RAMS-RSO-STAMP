@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import {
   CheckCircle2,
@@ -15,6 +15,7 @@ import { DocumentInfoModal } from './components/DocumentInfoModal';
 import { RecentTrackerModal } from './components/RecentTrackerModal';
 import {
   StampConfig,
+  ExtraTextStamp,
   stampAndExtractSelectedPagesPdf,
   convertImageToPdfBytes,
   downloadPdfBlob,
@@ -51,6 +52,10 @@ export default function App() {
 
   // Categorized Document Information (Name, Subject, Dates, Personnel, Approval)
   const [metadata, setMetadata] = useState<CategorizedDocumentInfo>(EMPTY_DOCUMENT_METADATA);
+  const [extractedPdfSubject, setExtractedPdfSubject] = useState<string>('');
+  const [extraTexts, setExtraTexts] = useState<ExtraTextStamp[]>([]);
+  const [activeStampId, setActiveStampId] = useState<'primary' | string>('primary');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Default stamp config initialized to match official government standards
   const [stamp, setStamp] = useState<StampConfig>({
@@ -76,9 +81,13 @@ export default function App() {
   });
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage({ type, text });
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToastMessage(null);
+      toastTimerRef.current = null;
     }, 4000);
   };
 
@@ -107,7 +116,7 @@ export default function App() {
         rawBytes = rawBytes.subarray(headerOffset);
       }
 
-      const masterCopy = new Uint8Array(rawBytes.byteLength);
+      let masterCopy = new Uint8Array(rawBytes.byteLength);
       masterCopy.set(rawBytes);
 
       let doc;
@@ -117,8 +126,10 @@ export default function App() {
         // If initial load failed, try image conversion fallback once more
         try {
           const convertedPdf = await convertImageToPdfBytes(rawBytes, name);
-          doc = await loadPdfDocument(convertedPdf);
-          masterCopy.set(convertedPdf);
+          const resizedCopy = new Uint8Array(convertedPdf.byteLength);
+          resizedCopy.set(convertedPdf);
+          doc = await loadPdfDocument(resizedCopy);
+          masterCopy = resizedCopy;
         } catch {
           throw loadErr;
         }
@@ -130,6 +141,7 @@ export default function App() {
       setTotalPages(doc.numPages);
       setCurrentPage(1);
       setStamp((prev) => ({ ...prev, pageNumber: 1 }));
+      setActiveStampId('primary');
 
       // Extract verbatim text + spatial line geometry from PDF
       let extractedFullText = '';
@@ -155,6 +167,7 @@ export default function App() {
       );
 
       setMetadata(newDocMetadata);
+      setExtractedPdfSubject(newDocMetadata.subject || '');
 
       // If a document number was detected in the new PDF, set stamp number to match
       if (newDocMetadata.documentNumber && newDocMetadata.documentNumber !== '000001') {
@@ -207,8 +220,8 @@ export default function App() {
   const handleResetStamp = () => {
     setStamp((prev) => ({
       ...prev,
-      xPercent: 16.5,
-      yPercent: 14.2,
+      xPercent: 18.0,
+      yPercent: 16.8,
       number: '002852',
       rotation: 0,
       fontSize: 15,
@@ -216,31 +229,80 @@ export default function App() {
       boxStyle: 'none',
       color: '#0038a8',
     }));
+    setActiveStampId('primary');
     showToast('Stamp reset to default settings (Formal Serif)');
   };
 
   const handleStampChange = (updated: Partial<StampConfig>) => {
-    setStamp((prev) => {
-      const next = { ...prev, ...updated };
-      if (updated.number !== undefined) {
-        // Keep metadata documentNumber in sync
-        setMetadata((m) => ({ ...m, documentNumber: updated.number! }));
-      }
-      return next;
-    });
+    setStamp((prev) => ({ ...prev, ...updated }));
+    if (updated.number !== undefined) {
+      setMetadata((m) => ({ ...m, documentNumber: updated.number! }));
+    }
   };
 
   const handleStampPositionChange = (xPercent: number, yPercent: number) => {
     setStamp((prev) => ({ ...prev, xPercent, yPercent }));
   };
 
-  const handleStampNudge = useCallback((deltaX: number, deltaY: number) => {
-    setStamp((prev) => {
-      const newX = Math.max(0, Math.min(95, Number((prev.xPercent + deltaX).toFixed(2))));
-      const newY = Math.max(0, Math.min(95, Number((prev.yPercent + deltaY).toFixed(2))));
-      return { ...prev, xPercent: newX, yPercent: newY };
-    });
-  }, []);
+  const handleAddExtraText = (presetText?: string) => {
+    const offset = (extraTexts.length % 5) * 4;
+    const newItem: ExtraTextStamp = {
+      id: `text_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      text: presetText || 'Sample Text',
+      xPercent: Math.min(75, 58),
+      yPercent: Math.min(85, 16 + offset),
+      pageNumber: currentPage,
+      applyToAllPages: false,
+      fontSize: stamp.fontSize,
+      fontFamily: stamp.fontFamily,
+      color: stamp.color,
+      opacity: 0.96,
+      rotation: 0,
+      boxStyle: 'none',
+    };
+    setExtraTexts((prev) => [...prev, newItem]);
+    setActiveStampId(newItem.id);
+    showToast(`Added text stamp "${newItem.text}" — drag anywhere on page`);
+  };
+
+  const handleUpdateExtraText = (id: string, updated: Partial<ExtraTextStamp>) => {
+    setExtraTexts((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...updated } : item))
+    );
+  };
+
+  const handleDeleteExtraText = (id: string) => {
+    setExtraTexts((prev) => prev.filter((item) => item.id !== id));
+    setActiveStampId((prevId) => (prevId === id ? 'primary' : prevId));
+  };
+
+  const handleExtraTextPositionChange = (id: string, xPercent: number, yPercent: number) => {
+    setExtraTexts((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, xPercent, yPercent } : item))
+    );
+  };
+
+  const handleStampNudge = useCallback(
+    (deltaX: number, deltaY: number) => {
+      if (activeStampId !== 'primary') {
+        setExtraTexts((prev) =>
+          prev.map((item) => {
+            if (item.id !== activeStampId) return item;
+            const newX = Math.max(0, Math.min(95, Number((item.xPercent + deltaX).toFixed(2))));
+            const newY = Math.max(0, Math.min(95, Number((item.yPercent + deltaY).toFixed(2))));
+            return { ...item, xPercent: newX, yPercent: newY };
+          })
+        );
+        return;
+      }
+      setStamp((prev) => {
+        const newX = Math.max(0, Math.min(95, Number((prev.xPercent + deltaX).toFixed(2))));
+        const newY = Math.max(0, Math.min(95, Number((prev.yPercent + deltaY).toFixed(2))));
+        return { ...prev, xPercent: newX, yPercent: newY };
+      });
+    },
+    [activeStampId]
+  );
 
   // Opens the single file / download options modal
   const handleOpenDownloadModal = () => {
@@ -262,11 +324,12 @@ export default function App() {
 
     setIsProcessing(true);
     try {
-      // Extract and stamp only the chosen pages (e.g. [1, 3, 4] of 4)
+      // Extract and stamp only the chosen pages (e.g. [1, 3, 4] of 4), including additional text stamps
       const finalBytes = await stampAndExtractSelectedPagesPdf(
         pdfBytes.slice(0),
         stamp,
-        selectedPages
+        selectedPages,
+        extraTexts
       );
 
       downloadPdfBlob(finalBytes, customFilename);
@@ -361,6 +424,8 @@ export default function App() {
                 currentPage={currentPage}
                 totalPages={totalPages}
                 stamp={stamp}
+                extraTexts={extraTexts}
+                activeStampId={activeStampId}
                 extractedFullText={metadata.fullVerbatimText}
                 pagesText={metadata.pagesText}
                 onPageChange={(page) => {
@@ -369,7 +434,9 @@ export default function App() {
                     setStamp((prev) => ({ ...prev, pageNumber: page }));
                   }
                 }}
+                onSelectActiveStamp={setActiveStampId}
                 onStampPositionChange={handleStampPositionChange}
+                onExtraTextPositionChange={handleExtraTextPositionChange}
                 onStampNudge={handleStampNudge}
                 onApplyStampNumber={handleApplyStampNumber}
               />
@@ -393,12 +460,20 @@ export default function App() {
             {/* Right: Stamp Number & Styling Sidebar */}
             <StampControls
               stamp={stamp}
+              extraTexts={extraTexts}
+              activeStampId={activeStampId}
               metadata={metadata}
+              pdfSubject={extractedPdfSubject}
               trackerState={trackerState}
               currentPage={currentPage}
               totalPages={totalPages}
               isProcessing={isProcessing}
               onStampChange={handleStampChange}
+              onAddExtraText={handleAddExtraText}
+              onUpdateExtraText={handleUpdateExtraText}
+              onDeleteExtraText={handleDeleteExtraText}
+              onSelectActiveStamp={setActiveStampId}
+              onSubjectChange={(subject) => handleUpdateMetadata({ subject })}
               onStampNudge={handleStampNudge}
               onDownload={handleOpenDownloadModal}
               onOpenTrackerModal={() => setIsTrackerModalOpen(true)}
@@ -426,7 +501,9 @@ export default function App() {
         totalPages={totalPages}
         currentPage={currentPage}
         stamp={stamp}
+        extraTexts={extraTexts}
         metadata={metadata}
+        pdfSubject={extractedPdfSubject}
         isProcessing={isProcessing}
         onClose={() => setIsDownloadModalOpen(false)}
         onConfirmDownload={handleConfirmDownload}

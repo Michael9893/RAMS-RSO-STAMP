@@ -18,7 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { renderPdfPageToCanvas, RenderedPageInfo } from '../utils/pdfRenderer';
-import { StampConfig } from '../utils/pdfStamper';
+import { StampConfig, ExtraTextStamp } from '../utils/pdfStamper';
 import { StampOverlay } from './StampOverlay';
 
 interface PdfViewerProps {
@@ -26,10 +26,14 @@ interface PdfViewerProps {
   currentPage: number;
   totalPages: number;
   stamp: StampConfig;
+  extraTexts?: ExtraTextStamp[];
+  activeStampId?: 'primary' | string;
   extractedFullText?: string;
   pagesText?: { pageNumber: number; text: string }[];
   onPageChange: (newPage: number) => void;
+  onSelectActiveStamp?: (id: 'primary' | string) => void;
   onStampPositionChange: (xPercent: number, yPercent: number) => void;
+  onExtraTextPositionChange?: (id: string, xPercent: number, yPercent: number) => void;
   onStampNudge: (deltaX: number, deltaY: number) => void;
   onApplyStampNumber?: (text: string) => void;
 }
@@ -39,10 +43,14 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   currentPage,
   totalPages,
   stamp,
+  extraTexts = [],
+  activeStampId = 'primary',
   extractedFullText = '',
   pagesText = [],
   onPageChange,
+  onSelectActiveStamp,
   onStampPositionChange,
+  onExtraTextPositionChange,
   onStampNudge,
   onApplyStampNumber,
 }) => {
@@ -51,13 +59,17 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [scale, setScale] = useState<number>(1.2);
   const [renderedInfo, setRenderedInfo] = useState<RenderedPageInfo | null>(null);
   const [isRendering, setIsRendering] = useState<boolean>(false);
-  const [isStampSelected, setIsStampSelected] = useState<boolean>(true);
 
   // View Mode: 'document' (visual canvas), 'split' (both), or 'text' (extracted text only)
   const [viewMode, setViewMode] = useState<'document' | 'split' | 'text'>('document');
   const [selectedTextPage, setSelectedTextPage] = useState<number | 'all'>('all');
   const [textSearchQuery, setTextSearchQuery] = useState<string>('');
   const [isTextCopied, setIsTextCopied] = useState<boolean>(false);
+
+  useEffect(() => {
+    setSelectedTextPage('all');
+    setTextSearchQuery('');
+  }, [pdfDocument]);
 
   // Render current page when document, page number, or scale changes
   useEffect(() => {
@@ -136,7 +148,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onStampNudge]);
 
-  // Click on canvas to jump the stamp to that location
+  // Click on canvas to jump the currently active stamp (primary or selected extra text) to that location
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
@@ -147,14 +159,14 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       return;
     }
 
-    const xPercent = (clickX / rect.width) * 100;
-    const yPercent = (clickY / rect.height) * 100;
+    const xPercent = Number(Math.max(0, Math.min(95, (clickX / rect.width) * 100)).toFixed(2));
+    const yPercent = Number(Math.max(0, Math.min(95, (clickY / rect.height) * 100)).toFixed(2));
 
-    onStampPositionChange(
-      Number(Math.max(0, Math.min(95, xPercent)).toFixed(2)),
-      Number(Math.max(0, Math.min(95, yPercent)).toFixed(2))
-    );
-    setIsStampSelected(true);
+    if (activeStampId !== 'primary' && onExtraTextPositionChange) {
+      onExtraTextPositionChange(activeStampId, xPercent, yPercent);
+    } else {
+      onStampPositionChange(xPercent, yPercent);
+    }
   };
 
   const handleZoomIn = () => setScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))));
@@ -324,11 +336,30 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                   containerWidth={renderedInfo.width}
                   containerHeight={renderedInfo.height}
                   scale={scale}
-                  isSelected={isStampSelected}
-                  onSelect={() => setIsStampSelected(true)}
+                  isSelected={activeStampId === 'primary'}
+                  labelBadge="Doc No."
+                  onSelect={() => onSelectActiveStamp?.('primary')}
                   onPositionChange={onStampPositionChange}
                 />
               )}
+
+              {/* Additional Text Overlays */}
+              {renderedInfo &&
+                extraTexts
+                  .filter((t) => t.applyToAllPages || t.pageNumber === currentPage)
+                  .map((extra, idx) => (
+                    <StampOverlay
+                      key={extra.id}
+                      stamp={extra}
+                      containerWidth={renderedInfo.width}
+                      containerHeight={renderedInfo.height}
+                      scale={scale}
+                      isSelected={activeStampId === extra.id}
+                      labelBadge={`Text #${idx + 1}`}
+                      onSelect={() => onSelectActiveStamp?.(extra.id)}
+                      onPositionChange={(x, y) => onExtraTextPositionChange?.(extra.id, x, y)}
+                    />
+                  ))}
 
               {/* Render spinner */}
               {isRendering && (
@@ -447,9 +478,11 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                           </span>
                         </div>
 
-                        {/* Page Extracted Content */}
+                        {/* Page Extracted Content with live search highlight */}
                         <div className="text-xs leading-relaxed whitespace-pre-wrap text-slate-800 select-text font-mono">
-                          {pageText || (
+                          {pageText ? (
+                            renderHighlightedText(pageText, textSearchQuery)
+                          ) : (
                             <span className="text-slate-400 italic">
                               (No readable text detected on this page - scanned or graphical page)
                             </span>
@@ -511,3 +544,23 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     </div>
   );
 };
+
+function renderHighlightedText(text: string, query: string): React.ReactNode {
+  const trimmed = query.trim();
+  if (!trimmed) return text;
+
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(regex);
+
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="bg-amber-200 text-slate-900 px-0.5 rounded-2xs font-bold">
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+}
+

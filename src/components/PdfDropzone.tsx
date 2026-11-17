@@ -42,6 +42,7 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       onFileSelected(e.target.files[0]);
+      e.target.value = '';
     }
   };
 

@@ -33,6 +33,21 @@ export interface StampConfig {
   documentType?: 'RSO' | 'MEMO ES/FWA' | 'MEMO_ATT/ATA' | 'RAO_RMC' | 'U_MEMO' | 'NOV' | 'CUSTOM' | 'NONE';
 }
 
+export interface ExtraTextStamp {
+  id: string;
+  text: string;
+  xPercent: number;
+  yPercent: number;
+  pageNumber: number;
+  applyToAllPages: boolean;
+  fontSize: number;
+  fontFamily: 'Courier' | 'Helvetica' | 'TimesRoman';
+  color: string;
+  opacity: number;
+  rotation: number;
+  boxStyle: 'none' | 'box' | 'underline' | 'double-box';
+}
+
 // Government Standard Preset values for professional numbering
 export const GOVERNMENT_STANDARD_STAMP: Partial<StampConfig> = {
   fontFamily: 'TimesRoman',
@@ -67,13 +82,14 @@ export function hexToRgb(hex: string) {
 }
 
 export function sanitizeForPdfFont(text: string): string {
-  // Normalize typography characters to standard ASCII printable range (32 to 126)
+  // Normalize typography characters to WinAnsi-safe range (ASCII 32-126 + Latin-1 160-255 such as Ñ/ñ/°)
   return text
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/[\u2026]/g, '...')
-    .replace(/[^\x20-\x7E]/g, '');
+    .replace(/[\u20B1]/g, 'PHP ')
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 }
 
 export function formatDocumentNumber(value: string, padNumericPart: boolean = true): string {
@@ -127,17 +143,19 @@ export const incrementSixDigitNumber = incrementDocumentNumber;
 export async function stampAndExtractSinglePagePdf(
   pdfBytes: ArrayBuffer | Uint8Array,
   stamp: StampConfig,
-  targetPageNumber: number // 1-indexed
+  targetPageNumber: number, // 1-indexed
+  extraTexts: ExtraTextStamp[] = []
 ): Promise<Uint8Array> {
-  return stampAndExtractSelectedPagesPdf(pdfBytes, stamp, [targetPageNumber]);
+  return stampAndExtractSelectedPagesPdf(pdfBytes, stamp, [targetPageNumber], extraTexts);
 }
 
 export async function stampAndExtractSelectedPagesPdf(
   pdfBytes: ArrayBuffer | Uint8Array,
   stamp: StampConfig,
-  selectedPageNumbers: number[] // 1-indexed, e.g. [1, 3, 4]
+  selectedPageNumbers: number[], // 1-indexed, e.g. [1, 3, 4]
+  extraTexts: ExtraTextStamp[] = []
 ): Promise<Uint8Array> {
-  const stampedBytes = await stampPdfDocument(pdfBytes, stamp);
+  const stampedBytes = await stampPdfDocument(pdfBytes, stamp, extraTexts);
   const stampedDoc = await PDFDocument.load(stampedBytes);
   const totalPages = stampedDoc.getPageCount();
 
@@ -158,12 +176,120 @@ export async function stampAndExtractSelectedPagesPdf(
   return await selectedDoc.save();
 }
 
+function drawTextBlockOnPage(
+  page: ReturnType<PDFDocument['getPages']>[number],
+  font: Awaited<ReturnType<PDFDocument['embedFont']>>,
+  fontKey: string,
+  options: {
+    text: string;
+    xPercent: number;
+    yPercent: number;
+    fontSize: number;
+    color: string;
+    opacity: number;
+    rotation: number;
+    boxStyle: 'none' | 'box' | 'underline' | 'double-box';
+    isDistressed?: boolean;
+  }
+) {
+  const metrics = FONT_METRICS[fontKey] || FONT_METRICS.Courier;
+  const textColor = hexToRgb(options.color);
+  const { width: pageWidth, height: pageHeight } = page.getSize();
+
+  const fullStampText = sanitizeForPdfFont(options.text) || ' ';
+  const textWidth = font.widthOfTextAtSize(fullStampText, options.fontSize);
+  const textHeight = font.heightAtSize(options.fontSize);
+
+  const padX = STAMP_PAD_X_PT;
+  const padY = STAMP_PAD_Y_PT;
+
+  const boxLeft = (options.xPercent / 100) * pageWidth;
+  const boxTopFromPageTop = (options.yPercent / 100) * pageHeight;
+
+  const boxWidth = textWidth + padX * 2;
+  const boxHeight = textHeight + padY * 2;
+  const boxBottomPdf = pageHeight - (boxTopFromPageTop + boxHeight);
+
+  const capHeight = options.fontSize * metrics.capHeightRatio;
+  const stampTextX = boxLeft + padX;
+  const stampTextY = pageHeight - (boxTopFromPageTop + padY + capHeight);
+  // Negate CSS clockwise degrees so PDF counter-clockwise rotation matches screen preview
+  const pdfRotation = degrees(-options.rotation);
+
+  if (options.boxStyle === 'box') {
+    page.drawRectangle({
+      x: boxLeft,
+      y: boxBottomPdf,
+      width: boxWidth,
+      height: boxHeight,
+      borderColor: textColor,
+      borderWidth: 1.5,
+      opacity: options.opacity,
+      rotate: pdfRotation,
+    });
+  } else if (options.boxStyle === 'double-box') {
+    page.drawRectangle({
+      x: boxLeft,
+      y: boxBottomPdf,
+      width: boxWidth,
+      height: boxHeight,
+      borderColor: textColor,
+      borderWidth: 1.5,
+      opacity: options.opacity,
+      rotate: pdfRotation,
+    });
+    page.drawRectangle({
+      x: boxLeft - 2.5,
+      y: boxBottomPdf - 2.5,
+      width: boxWidth + 5,
+      height: boxHeight + 5,
+      borderColor: textColor,
+      borderWidth: 0.8,
+      opacity: options.opacity * 0.8,
+      rotate: pdfRotation,
+    });
+  } else if (options.boxStyle === 'underline') {
+    const underlineY = stampTextY - 2;
+    page.drawLine({
+      start: { x: boxLeft, y: underlineY },
+      end: { x: boxLeft + boxWidth, y: underlineY },
+      color: textColor,
+      thickness: 1.5,
+      opacity: options.opacity,
+    });
+  }
+
+  page.drawText(fullStampText, {
+    x: stampTextX,
+    y: stampTextY,
+    size: options.fontSize,
+    font,
+    color: textColor,
+    opacity: options.opacity,
+    rotate: pdfRotation,
+  });
+
+  if (options.isDistressed) {
+    page.drawText(fullStampText, {
+      x: stampTextX + 0.35,
+      y: stampTextY - 0.25,
+      size: options.fontSize,
+      font,
+      color: textColor,
+      opacity: options.opacity * 0.32,
+      rotate: pdfRotation,
+    });
+  }
+}
+
 /**
- * Stamps the PDF document with mathematical coordinate alignment matching the interactive screen overlay.
+ * Stamps the PDF document (primary document number stamp plus any additional text stamps)
+ * with mathematical coordinate alignment matching the interactive screen overlay.
  */
 export async function stampPdfDocument(
   pdfBytes: ArrayBuffer | Uint8Array,
-  stamp: StampConfig
+  stamp: StampConfig,
+  extraTexts: ExtraTextStamp[] = []
 ): Promise<Uint8Array> {
   // Ensure we pass a fresh cloned copy so detached buffers never cause an error
   const rawBytes = pdfBytes instanceof Uint8Array ? pdfBytes : new Uint8Array(pdfBytes);
@@ -174,24 +300,22 @@ export async function stampPdfDocument(
   const pages = pdfDoc.getPages();
   const totalPages = pages.length;
 
-  // Select font
-  let font;
-  let fontKey = 'Courier';
-  if (stamp.fontFamily === 'Courier') {
-    font = await pdfDoc.embedFont(StandardFonts.CourierBold);
-    fontKey = 'Courier';
-  } else if (stamp.fontFamily === 'TimesRoman') {
-    font = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
-    fontKey = 'TimesRoman';
-  } else {
-    font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    fontKey = 'Helvetica';
-  }
+  const fontCache: Record<string, Awaited<ReturnType<typeof pdfDoc.embedFont>>> = {};
+  const getFont = async (family: StampConfig['fontFamily']) => {
+    if (fontCache[family]) return fontCache[family];
+    if (family === 'Courier') {
+      fontCache[family] = await pdfDoc.embedFont(StandardFonts.CourierBold);
+    } else if (family === 'TimesRoman') {
+      fontCache[family] = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
+    } else {
+      fontCache[family] = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    }
+    return fontCache[family];
+  };
 
-  const metrics = FONT_METRICS[fontKey] || FONT_METRICS.Courier;
-  const textColor = hexToRgb(stamp.color);
+  const primaryFont = await getFont(stamp.fontFamily);
 
-  // Determine pages to stamp
+  // Determine pages to stamp for primary number
   const targetPageIndices: number[] = [];
   if (stamp.applyToAllPages) {
     for (let i = 0; i < totalPages; i++) {
@@ -205,114 +329,49 @@ export async function stampPdfDocument(
   for (let idx = 0; idx < targetPageIndices.length; idx++) {
     const pageIndex = targetPageIndices[idx];
     const page = pages[pageIndex];
-    const { width: pageWidth, height: pageHeight } = page.getSize();
 
-    // Calculate sequential number if applicable
     let currentNumberStr = stamp.number;
     if (stamp.applyToAllPages && stamp.sequential) {
       currentNumberStr = incrementDocumentNumber(stamp.number, idx);
     }
 
-    const fullStampText = sanitizeForPdfFont(`${stamp.prefix}${currentNumberStr}${stamp.suffix}`) || ' ';
-    const textWidth = font.widthOfTextAtSize(fullStampText, stamp.fontSize);
-    const textHeight = font.heightAtSize(stamp.fontSize);
+    drawTextBlockOnPage(page, primaryFont, stamp.fontFamily, {
+      text: `${stamp.prefix}${currentNumberStr}${stamp.suffix}`,
+      xPercent: stamp.xPercent,
+      yPercent: stamp.yPercent,
+      fontSize: stamp.fontSize,
+      color: stamp.color,
+      opacity: stamp.opacity,
+      rotation: stamp.rotation,
+      boxStyle: stamp.boxStyle,
+      isDistressed: stamp.isStampDistressed,
+    });
+  }
 
-    // EXACT COORDINATE MATH TO MATCH SCREEN OVERLAY:
-    // In StampOverlay, the bounding box top-left is placed at:
-    // left: (stamp.xPercent / 100) * containerWidth
-    // top:  (stamp.yPercent / 100) * containerHeight
-    // with padding STAMP_PAD_X_PT and STAMP_PAD_Y_PT.
-    const padX = STAMP_PAD_X_PT;
-    const padY = STAMP_PAD_Y_PT;
-
-    // Outer box top-left in PDF points (measuring from top):
-    const boxLeft = (stamp.xPercent / 100) * pageWidth;
-    const boxTopFromPageTop = (stamp.yPercent / 100) * pageHeight;
-
-    const boxWidth = textWidth + padX * 2;
-    const boxHeight = textHeight + padY * 2;
-
-    // In PDF space, origin is bottom-left.
-    // The bottom of the outer box is:
-    const boxBottomPdf = pageHeight - (boxTopFromPageTop + boxHeight);
-
-    // Font cap height (distance from baseline to top of capital letters)
-    const capHeight = stamp.fontSize * metrics.capHeightRatio;
-
-    // The text in StampOverlay is placed at (boxLeft + padX, boxTopFromPageTop + padY)
-    // In PDF, page.drawText's Y is the font BASELINE.
-    // Therefore, baseline from page top is: boxTopFromPageTop + padY + capHeight.
-    // In PDF coordinate space (y=0 at bottom), baseline Y is:
-    const stampTextX = boxLeft + padX;
-    const stampTextY = pageHeight - (boxTopFromPageTop + padY + capHeight);
-
-    page.pushOperators();
-
-    // Handle box or underline frames
-    if (stamp.boxStyle === 'box') {
-      page.drawRectangle({
-        x: boxLeft,
-        y: boxBottomPdf,
-        width: boxWidth,
-        height: boxHeight,
-        borderColor: textColor,
-        borderWidth: 1.5,
-        opacity: stamp.opacity,
-        rotate: degrees(stamp.rotation),
-      });
-    } else if (stamp.boxStyle === 'double-box') {
-      page.drawRectangle({
-        x: boxLeft,
-        y: boxBottomPdf,
-        width: boxWidth,
-        height: boxHeight,
-        borderColor: textColor,
-        borderWidth: 1.5,
-        opacity: stamp.opacity,
-        rotate: degrees(stamp.rotation),
-      });
-      page.drawRectangle({
-        x: boxLeft - 2.5,
-        y: boxBottomPdf - 2.5,
-        width: boxWidth + 5,
-        height: boxHeight + 5,
-        borderColor: textColor,
-        borderWidth: 0.8,
-        opacity: stamp.opacity * 0.8,
-        rotate: degrees(stamp.rotation),
-      });
-    } else if (stamp.boxStyle === 'underline') {
-      const underlineY = stampTextY - 2;
-      page.drawLine({
-        start: { x: boxLeft, y: underlineY },
-        end: { x: boxLeft + boxWidth, y: underlineY },
-        color: textColor,
-        thickness: 1.5,
-        opacity: stamp.opacity,
-      });
+  // Render any additional text stamps across their target pages
+  for (const extra of extraTexts) {
+    if (!extra.text.trim()) continue;
+    const extraFont = await getFont(extra.fontFamily);
+    const extraPageIndices: number[] = [];
+    if (extra.applyToAllPages) {
+      for (let i = 0; i < totalPages; i++) {
+        extraPageIndices.push(i);
+      }
+    } else {
+      const targetIdx = Math.max(0, Math.min(totalPages - 1, extra.pageNumber - 1));
+      extraPageIndices.push(targetIdx);
     }
 
-    // Draw main stamped text at precision baseline
-    page.drawText(fullStampText, {
-      x: stampTextX,
-      y: stampTextY,
-      size: stamp.fontSize,
-      font: font,
-      color: textColor,
-      opacity: stamp.opacity,
-      rotate: degrees(stamp.rotation),
-    });
-
-    // If distress/ink texture is enabled, add subtle authentic mechanical ink artifact
-    if (stamp.isStampDistressed) {
-      page.drawText(fullStampText, {
-        x: stampTextX + 0.35,
-        y: stampTextY - 0.25,
-        size: stamp.fontSize,
-        font: font,
-        color: textColor,
-        opacity: stamp.opacity * 0.32,
-        rotate: degrees(stamp.rotation),
+    for (const pageIndex of extraPageIndices) {
+      drawTextBlockOnPage(pages[pageIndex], extraFont, extra.fontFamily, {
+        text: extra.text,
+        xPercent: extra.xPercent,
+        yPercent: extra.yPercent,
+        fontSize: extra.fontSize,
+        color: extra.color,
+        opacity: extra.opacity,
+        rotation: extra.rotation,
+        boxStyle: extra.boxStyle,
       });
     }
   }

@@ -1,13 +1,19 @@
 import React, { useRef, useState } from 'react';
 import { Move } from 'lucide-react';
-import { StampConfig, STAMP_PAD_X_PT, STAMP_PAD_Y_PT } from '../utils/pdfStamper';
+import {
+  StampConfig,
+  ExtraTextStamp,
+  STAMP_PAD_X_PT,
+  STAMP_PAD_Y_PT,
+} from '../utils/pdfStamper';
 
 interface StampOverlayProps {
-  stamp: StampConfig;
+  stamp: StampConfig | ExtraTextStamp;
   containerWidth: number;
   containerHeight: number;
   scale: number;
   isSelected: boolean;
+  labelBadge?: string;
   onSelect: () => void;
   onPositionChange: (xPercent: number, yPercent: number) => void;
 }
@@ -18,6 +24,7 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
   containerHeight,
   scale,
   isSelected,
+  labelBadge,
   onSelect,
   onPositionChange,
 }) => {
@@ -30,7 +37,11 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
     startYPercent: 0,
   });
 
-  const fullText = `${stamp.prefix}${stamp.number}${stamp.suffix}`;
+  const fullText =
+    'text' in stamp
+      ? stamp.text || ' '
+      : `${stamp.prefix}${stamp.number}${stamp.suffix}`;
+  const isDistressed = 'isStampDistressed' in stamp ? Boolean(stamp.isStampDistressed) : false;
 
   // Font family mapping
   const getFontFamilyStyle = () => {
@@ -48,7 +59,7 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
     e.stopPropagation();
     onSelect();
     setIsDragging(true);
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
 
     dragStartRef.current = {
       x: e.clientX,
@@ -80,7 +91,7 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
     if (isDragging) {
       setIsDragging(false);
       try {
-        (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
+        (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
       } catch {
         // ignore
       }
@@ -109,6 +120,7 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
   return (
     <div
       ref={stampRef}
+      onClick={(e) => e.stopPropagation()}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -129,9 +141,9 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
       }}
       className={`absolute select-none cursor-move transition-shadow z-20 group font-bold ${getBoxStyleClass()} ${
         isSelected
-          ? 'ring-2 ring-blue-500 ring-offset-1 ring-offset-white shadow-md bg-blue-500/5'
+          ? 'ring-2 ring-blue-500 ring-offset-1 ring-offset-white shadow-md bg-blue-500/5 z-30'
           : 'hover:ring-1 hover:ring-blue-300'
-      } ${stamp.isStampDistressed ? 'drop-shadow-xs' : ''}`}
+      } ${isDistressed ? 'drop-shadow-xs' : ''}`}
       title="Click and drag to position. Arrow keys nudge."
     >
       {/* Stamp text */}
@@ -143,6 +155,12 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
       {isSelected && (
         <div className="absolute -top-7 left-0 bg-slate-900/95 text-white text-[10px] font-mono px-2 py-0.5 rounded shadow pointer-events-none whitespace-nowrap z-30 flex items-center gap-1.5">
           <Move className="w-2.5 h-2.5 text-blue-400" />
+          {labelBadge && (
+            <>
+              <span className="text-blue-300 font-semibold">{labelBadge}</span>
+              <span className="text-slate-500">·</span>
+            </>
+          )}
           <span>X: {stamp.xPercent.toFixed(1)}% · Y: {stamp.yPercent.toFixed(1)}%</span>
           <span className="text-slate-400">|</span>
           <span className="text-emerald-400 font-semibold">{stamp.fontSize}pt</span>

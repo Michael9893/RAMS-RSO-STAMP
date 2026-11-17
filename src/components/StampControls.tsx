@@ -19,9 +19,11 @@ import {
   RotateCcw,
   History,
   Plus,
+  Trash2,
 } from 'lucide-react';
 import {
   StampConfig,
+  ExtraTextStamp,
   formatDocumentNumber,
   incrementDocumentNumber,
   GOVERNMENT_DOCUMENT_TYPES,
@@ -39,6 +41,8 @@ import { RecentTrackerState, formatRelativeTime } from '../utils/recentTracker';
 
 interface StampControlsProps {
   stamp: StampConfig;
+  extraTexts?: ExtraTextStamp[];
+  activeStampId?: 'primary' | string;
   metadata?: CategorizedDocumentInfo;
   pdfSubject?: string;
   trackerState?: RecentTrackerState;
@@ -46,6 +50,10 @@ interface StampControlsProps {
   totalPages: number;
   isProcessing: boolean;
   onStampChange: (updated: Partial<StampConfig>) => void;
+  onAddExtraText?: (presetText?: string) => void;
+  onUpdateExtraText?: (id: string, updated: Partial<ExtraTextStamp>) => void;
+  onDeleteExtraText?: (id: string) => void;
+  onSelectActiveStamp?: (id: 'primary' | string) => void;
   onSubjectChange?: (subject: string) => void;
   onStampNudge: (deltaX: number, deltaY: number) => void;
   onDownload: () => void;
@@ -72,6 +80,8 @@ const QUICK_SYMBOLS = ['#', '-', '/', '_', '.', 'No.', '2026', '()'];
 
 export const StampControls: React.FC<StampControlsProps> = ({
   stamp,
+  extraTexts = [],
+  activeStampId = 'primary',
   metadata,
   pdfSubject,
   trackerState,
@@ -79,6 +89,10 @@ export const StampControls: React.FC<StampControlsProps> = ({
   totalPages,
   isProcessing,
   onStampChange,
+  onAddExtraText,
+  onUpdateExtraText,
+  onDeleteExtraText,
+  onSelectActiveStamp,
   onSubjectChange,
   onStampNudge,
   onDownload,
@@ -86,6 +100,23 @@ export const StampControls: React.FC<StampControlsProps> = ({
   onUseTrackedNumber,
 }) => {
   const [typedInput, setTypedInput] = useState(stamp.number);
+  const [newExtraText, setNewExtraText] = useState('');
+  const activeExtraText =
+    activeStampId !== 'primary'
+      ? extraTexts.find((item) => item.id === activeStampId) || null
+      : null;
+  const activeTarget = activeExtraText || stamp;
+
+  const updateActiveTargetStyle = (
+    updated: Partial<Pick<StampConfig, 'fontFamily' | 'fontSize' | 'color' | 'rotation' | 'boxStyle' | 'xPercent' | 'yPercent' | 'applyToAllPages'>>
+  ) => {
+    if (activeExtraText && onUpdateExtraText) {
+      onUpdateExtraText(activeExtraText.id, updated);
+    } else {
+      onStampChange(updated);
+    }
+  };
+
   const filenameParts = getGovernmentFilenameParts(stamp, metadata, {
     totalPages,
   });
@@ -139,10 +170,19 @@ export const StampControls: React.FC<StampControlsProps> = ({
 
   // Apply single official government format and size
   const handleApplyGovernmentStandard = () => {
-    onStampChange({
-      ...GOVERNMENT_STANDARD_STAMP,
-      // Keep number, position, and prefix
-    });
+    if (activeExtraText && onUpdateExtraText) {
+      onUpdateExtraText(activeExtraText.id, {
+        fontFamily: GOVERNMENT_STANDARD_STAMP.fontFamily,
+        fontSize: GOVERNMENT_STANDARD_STAMP.fontSize,
+        color: GOVERNMENT_STANDARD_STAMP.color,
+        rotation: GOVERNMENT_STANDARD_STAMP.rotation,
+        boxStyle: GOVERNMENT_STANDARD_STAMP.boxStyle,
+      });
+    } else {
+      onStampChange({
+        ...GOVERNMENT_STANDARD_STAMP,
+      });
+    }
   };
 
   // Handle Document Type selection (RSO, MEMO ES/FWA, MEMO_ATT/ATA, RAO_RMC, U_MEMO, NOV)
@@ -169,11 +209,11 @@ export const StampControls: React.FC<StampControlsProps> = ({
   };
 
   const isGovStandardActive =
-    stamp.fontFamily === 'TimesRoman' &&
-    stamp.fontSize === 15 &&
-    stamp.color.toLowerCase() === '#0038a8' &&
-    stamp.rotation === 0 &&
-    stamp.boxStyle === 'none';
+    activeTarget.fontFamily === 'TimesRoman' &&
+    activeTarget.fontSize === 15 &&
+    activeTarget.color.toLowerCase() === '#0038a8' &&
+    activeTarget.rotation === 0 &&
+    activeTarget.boxStyle === 'none';
 
   return (
     <aside className="w-full md:w-84 lg:w-96 bg-white border-l border-slate-200 flex flex-col h-full overflow-hidden shrink-0 shadow-xs z-20">
@@ -519,11 +559,12 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 checked={stamp.padWithZeros}
                 onChange={(e) => {
                   const checked = e.target.checked;
-                  onStampChange({ padWithZeros: checked });
                   if (checked) {
                     const padded = formatDocumentNumber(typedInput, true);
                     setTypedInput(padded);
-                    onStampChange({ number: padded });
+                    onStampChange({ padWithZeros: checked, number: padded });
+                  } else {
+                    onStampChange({ padWithZeros: checked });
                   }
                 }}
                 className="w-3.5 h-3.5 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
@@ -532,6 +573,161 @@ export const StampControls: React.FC<StampControlsProps> = ({
             </label>
           </div>
         </div>
+
+        {/* C2. ADDITIONAL TEXT STAMPS (DATE, RECEIVED, CERTIFIED TRUE COPY, CUSTOM LABELS) */}
+        {onAddExtraText && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
+                <Type className="w-3.5 h-3.5 text-blue-600" />
+                <span>Additional Text Stamps</span>
+              </label>
+              {activeExtraText && onSelectActiveStamp ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectActiveStamp('primary')}
+                  className="text-[10px] font-semibold text-blue-700 hover:text-blue-900 underline"
+                >
+                  Select Doc No. Stamp
+                </button>
+              ) : (
+                <span className="text-[10px] text-slate-500 font-mono">
+                  {extraTexts.length} active
+                </span>
+              )}
+            </div>
+
+            {/* Add new custom text input */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = newExtraText.trim();
+                onAddExtraText(trimmed || undefined);
+                setNewExtraText('');
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={newExtraText}
+                onChange={(e) => setNewExtraText(e.target.value)}
+                maxLength={60}
+                placeholder='Type extra text (e.g. "17 November 2026")'
+                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-500 font-medium"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 shrink-0 transition-colors"
+                title="Add another draggable text stamp to this PDF"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
+              </button>
+            </form>
+
+            {/* Quick text presets */}
+            <div className="flex flex-wrap gap-1">
+              {[
+                {
+                  label: "Today's Date",
+                  value: new Date().toLocaleDateString('en-GB', {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  }),
+                },
+                { label: 'RECEIVED', value: 'RECEIVED' },
+                { label: 'APPROVED', value: 'APPROVED' },
+                { label: 'CERTIFIED TRUE COPY', value: 'CERTIFIED TRUE COPY' },
+                { label: 'FOR COMPLIANCE', value: 'FOR COMPLIANCE' },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => onAddExtraText(preset.value)}
+                  className="px-2 py-0.5 text-[10px] font-medium bg-white hover:bg-blue-50 hover:text-blue-700 border border-slate-200 hover:border-blue-300 text-slate-700 rounded transition-colors"
+                  title={`Add "${preset.value}" text stamp`}
+                >
+                  + {preset.label}
+                </button>
+              ))}
+            </div>
+
+            {/* List of added extra text stamps */}
+            {extraTexts.length > 0 && (
+              <div className="space-y-1.5 pt-1 border-t border-slate-200/80">
+                {extraTexts.map((item, idx) => {
+                  const isItemSelected = activeStampId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => onSelectActiveStamp?.(item.id)}
+                      className={`flex items-center gap-1.5 p-1.5 rounded-lg border cursor-pointer transition-all ${
+                        isItemSelected
+                          ? 'bg-blue-50 border-blue-400 shadow-2xs'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          isItemSelected
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        T{idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={item.text}
+                        onFocus={() => onSelectActiveStamp?.(item.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectActiveStamp?.(item.id);
+                        }}
+                        onChange={(e) =>
+                          onUpdateExtraText?.(item.id, { text: e.target.value })
+                        }
+                        maxLength={80}
+                        placeholder="Enter stamp text..."
+                        className="flex-1 min-w-0 px-2 py-1 text-xs border border-slate-200 rounded bg-white focus:outline-none focus:border-blue-500 font-medium text-slate-800"
+                      />
+                      {onDeleteExtraText && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteExtraText(item.id);
+                          }}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors shrink-0"
+                          title="Remove text stamp"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Active Stamp Target Indicator Banner when editing an Extra Text Stamp */}
+        {activeExtraText && onSelectActiveStamp && (
+          <div className="px-3 py-2 bg-amber-50 border border-amber-300 rounded-lg flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-amber-900 truncate">
+              Editing: "{activeExtraText.text || 'Extra Text'}"
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectActiveStamp('primary')}
+              className="px-2 py-0.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded font-semibold text-[10px] shrink-0"
+            >
+              Edit Doc No.
+            </button>
+          </div>
+        )}
 
         {/* D. PRESET LOCATIONS ON DOCUMENT WITH PRECISE UNDERLINE ALIGNMENT */}
         <div className="space-y-2">
@@ -547,14 +743,14 @@ export const StampControls: React.FC<StampControlsProps> = ({
               <button
                 key={preset.name}
                 onClick={() =>
-                  onStampChange({
+                  updateActiveTargetStyle({
                     xPercent: preset.xPercent,
                     yPercent: preset.yPercent,
                   })
                 }
                 className={`px-2.5 py-1.5 border rounded-md text-left transition-colors ${
-                  Math.abs(stamp.xPercent - preset.xPercent) < 1 &&
-                  Math.abs(stamp.yPercent - preset.yPercent) < 1
+                  Math.abs(activeTarget.xPercent - preset.xPercent) < 1 &&
+                  Math.abs(activeTarget.yPercent - preset.yPercent) < 1
                     ? 'bg-blue-50 border-blue-400 text-blue-900 shadow-2xs'
                     : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
                 }`}
@@ -573,30 +769,30 @@ export const StampControls: React.FC<StampControlsProps> = ({
               <Palette className="w-3.5 h-3.5 text-slate-500" />
               <span>Stamp Ink Color</span>
             </label>
-            <span className="text-[10px] font-mono text-slate-500">{stamp.color}</span>
+            <span className="text-[10px] font-mono text-slate-500">{activeTarget.color}</span>
           </div>
           <div className="flex items-center gap-2">
             {INK_COLORS.map((c) => (
               <button
                 key={c.hex}
-                onClick={() => onStampChange({ color: c.hex })}
+                onClick={() => updateActiveTargetStyle({ color: c.hex })}
                 style={{ backgroundColor: c.hex }}
                 className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform ${
-                  stamp.color.toLowerCase() === c.hex.toLowerCase()
+                  activeTarget.color.toLowerCase() === c.hex.toLowerCase()
                     ? 'ring-2 ring-offset-2 ring-blue-600 scale-110 shadow-sm'
                     : 'hover:scale-105'
                 }`}
                 title={`${c.name} (${c.desc})`}
               >
-                {stamp.color.toLowerCase() === c.hex.toLowerCase() && (
+                {activeTarget.color.toLowerCase() === c.hex.toLowerCase() && (
                   <Check className="w-3.5 h-3.5 text-white" />
                 )}
               </button>
             ))}
             <input
               type="color"
-              value={stamp.color}
-              onChange={(e) => onStampChange({ color: e.target.value })}
+              value={activeTarget.color}
+              onChange={(e) => updateActiveTargetStyle({ color: e.target.value })}
               className="w-7 h-7 rounded-full border-0 p-0 cursor-pointer overflow-hidden"
               title="Custom Color"
             />
@@ -620,9 +816,9 @@ export const StampControls: React.FC<StampControlsProps> = ({
 
             <div className="grid grid-cols-3 gap-1.5 mb-2">
               <button
-                onClick={() => onStampChange({ fontFamily: 'TimesRoman' })}
+                onClick={() => updateActiveTargetStyle({ fontFamily: 'TimesRoman' })}
                 className={`py-1.5 px-2 text-[11px] font-serif font-bold rounded-md border text-center transition-colors ${
-                  stamp.fontFamily === 'TimesRoman'
+                  activeTarget.fontFamily === 'TimesRoman'
                     ? 'bg-blue-50 border-blue-500 text-blue-700'
                     : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
@@ -630,9 +826,9 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 Formal Serif
               </button>
               <button
-                onClick={() => onStampChange({ fontFamily: 'Courier' })}
+                onClick={() => updateActiveTargetStyle({ fontFamily: 'Courier' })}
                 className={`py-1.5 px-2 text-[11px] font-mono font-semibold rounded-md border text-center transition-colors ${
-                  stamp.fontFamily === 'Courier'
+                  activeTarget.fontFamily === 'Courier'
                     ? 'bg-blue-50 border-blue-500 text-blue-700'
                     : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
@@ -640,9 +836,9 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 Courier (Gov)
               </button>
               <button
-                onClick={() => onStampChange({ fontFamily: 'Helvetica' })}
+                onClick={() => updateActiveTargetStyle({ fontFamily: 'Helvetica' })}
                 className={`py-1.5 px-2 text-[11px] font-sans font-bold rounded-md border text-center transition-colors ${
-                  stamp.fontFamily === 'Helvetica'
+                  activeTarget.fontFamily === 'Helvetica'
                     ? 'bg-blue-50 border-blue-500 text-blue-700'
                     : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
@@ -683,9 +879,9 @@ export const StampControls: React.FC<StampControlsProps> = ({
               ).map((frame) => (
                 <button
                   key={frame.id}
-                  onClick={() => onStampChange({ boxStyle: frame.id })}
+                  onClick={() => updateActiveTargetStyle({ boxStyle: frame.id })}
                   className={`py-1 text-[11px] font-medium rounded-md border text-center transition-colors ${
-                    stamp.boxStyle === frame.id
+                    activeTarget.boxStyle === frame.id
                       ? 'bg-blue-50 border-blue-500 text-blue-700 font-semibold'
                       : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                   }`}
@@ -703,8 +899,8 @@ export const StampControls: React.FC<StampControlsProps> = ({
             <div className="flex justify-between items-center mb-1">
               <span className="font-semibold text-slate-800">Stamp Size</span>
               <div className="flex items-center gap-1.5">
-                <span className="font-mono font-bold text-slate-700">{stamp.fontSize} pt</span>
-                {stamp.fontSize === 15 && (
+                <span className="font-mono font-bold text-slate-700">{activeTarget.fontSize} pt</span>
+                {activeTarget.fontSize === 15 && (
                   <span className="text-[9px] bg-blue-100 text-blue-800 px-1 rounded font-semibold">Standard</span>
                 )}
               </div>
@@ -714,13 +910,13 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 type="range"
                 min="10"
                 max="32"
-                value={stamp.fontSize}
-                onChange={(e) => onStampChange({ fontSize: Number(e.target.value) })}
+                value={activeTarget.fontSize}
+                onChange={(e) => updateActiveTargetStyle({ fontSize: Number(e.target.value) })}
                 className="w-full accent-blue-600 cursor-pointer"
               />
               <button
                 type="button"
-                onClick={() => onStampChange({ fontSize: 15 })}
+                onClick={() => updateActiveTargetStyle({ fontSize: 15 })}
                 className="px-2 py-0.5 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded text-[10px] font-mono whitespace-nowrap border border-slate-200"
                 title="Reset to 15pt standard"
               >
@@ -732,7 +928,7 @@ export const StampControls: React.FC<StampControlsProps> = ({
           <div>
             <div className="flex justify-between items-center mb-1">
               <span className="font-semibold text-slate-800">Rotation Angle</span>
-              <span className="font-mono text-slate-600">{stamp.rotation}°</span>
+              <span className="font-mono text-slate-600">{activeTarget.rotation}°</span>
             </div>
             <div className="flex items-center gap-2">
               <input
@@ -740,12 +936,12 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 min="-15"
                 max="15"
                 step="0.5"
-                value={stamp.rotation}
-                onChange={(e) => onStampChange({ rotation: Number(e.target.value) })}
+                value={activeTarget.rotation}
+                onChange={(e) => updateActiveTargetStyle({ rotation: Number(e.target.value) })}
                 className="w-full accent-blue-600 cursor-pointer"
               />
               <button
-                onClick={() => onStampChange({ rotation: 0 })}
+                onClick={() => updateActiveTargetStyle({ rotation: 0 })}
                 className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[10px] font-mono whitespace-nowrap"
                 title="Reset to 0°"
               >
@@ -805,10 +1001,10 @@ export const StampControls: React.FC<StampControlsProps> = ({
 
             <div className="text-[11px] text-slate-600 space-y-1 bg-slate-50 p-2 rounded-lg border border-slate-200">
               <div>
-                X: <span className="font-mono font-bold text-slate-900">{stamp.xPercent.toFixed(1)}%</span>
+                X: <span className="font-mono font-bold text-slate-900">{activeTarget.xPercent.toFixed(1)}%</span>
               </div>
               <div>
-                Y: <span className="font-mono font-bold text-slate-900">{stamp.yPercent.toFixed(1)}%</span>
+                Y: <span className="font-mono font-bold text-slate-900">{activeTarget.yPercent.toFixed(1)}%</span>
               </div>
             </div>
           </div>
@@ -822,8 +1018,8 @@ export const StampControls: React.FC<StampControlsProps> = ({
               <input
                 type="radio"
                 name="pageScope"
-                checked={!stamp.applyToAllPages}
-                onChange={() => onStampChange({ applyToAllPages: false })}
+                checked={!activeTarget.applyToAllPages}
+                onChange={() => updateActiveTargetStyle({ applyToAllPages: false })}
                 className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500"
               />
               <span className="text-xs text-slate-700 font-medium">
@@ -835,8 +1031,8 @@ export const StampControls: React.FC<StampControlsProps> = ({
               <input
                 type="radio"
                 name="pageScope"
-                checked={stamp.applyToAllPages}
-                onChange={() => onStampChange({ applyToAllPages: true })}
+                checked={activeTarget.applyToAllPages}
+                onChange={() => updateActiveTargetStyle({ applyToAllPages: true })}
                 className="w-3.5 h-3.5 text-blue-600 focus:ring-blue-500"
               />
               <span className="text-xs text-slate-700 font-medium">

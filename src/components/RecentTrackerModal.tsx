@@ -7,7 +7,6 @@ import {
   FileCheck2,
   Trash2,
   ArrowRight,
-  Plus,
   CheckCircle2,
   FileText,
 } from 'lucide-react';
@@ -65,7 +64,7 @@ export const RecentTrackerModal: React.FC<RecentTrackerModalProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
-                Tracks the last stamped number and downloaded file for RSO, MEMO ES/FWA, MEMO_ATT/ATA, RAO_RMC, U_MEMO, and NOV
+                Tracks the last stamped number and shows the next sequential number. Click any tracked item to auto-number next.
               </p>
             </div>
           </div>
@@ -118,15 +117,15 @@ export const RecentTrackerModal: React.FC<RecentTrackerModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4 md:p-5 space-y-6">
           {/* Section 1: Last Stamped & Downloaded by Document Type */}
           <div>
-            <div className="flex items-center justify-between mb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                 <FileCheck2 className="w-3.5 h-3.5 text-blue-600" />
-                <span>Latest Stamped Number per Category</span>
+                <span>Latest Stamped & Next Auto-Number per Category</span>
               </h4>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-slate-500">
                 {hasActiveDocument
-                  ? 'Click "+1 Next" to continue numbering your open PDF'
-                  : 'Click "+1 Next" to queue the next number for your next upload'}
+                  ? 'Click any tracked card to auto-number the open PDF to the Next No.'
+                  : 'Click any tracked card to queue the Next No. for your next upload'}
               </span>
             </div>
 
@@ -139,11 +138,27 @@ export const RecentTrackerModal: React.FC<RecentTrackerModalProps> = ({
                 return (
                   <div
                     key={type}
+                    onClick={() => {
+                      if (record && nextNumber) {
+                        onUseNumber(type, nextNumber);
+                        onClose();
+                      }
+                    }}
+                    role={record ? 'button' : undefined}
+                    tabIndex={record ? 0 : undefined}
+                    onKeyDown={(e) => {
+                      if ((e.key === 'Enter' || e.key === ' ') && record && nextNumber) {
+                        e.preventDefault();
+                        onUseNumber(type, nextNumber);
+                        onClose();
+                      }
+                    }}
                     className={`rounded-xl border p-3.5 transition-all flex flex-col justify-between ${
                       record
-                        ? 'bg-white border-slate-200 shadow-2xs hover:border-blue-300'
+                        ? 'bg-white border-slate-200 shadow-2xs hover:border-blue-500 hover:shadow-md cursor-pointer group'
                         : 'bg-slate-50/70 border-slate-200/80'
                     }`}
+                    title={record && nextNumber ? `Click to auto-number next ${type}: ${nextNumber}` : undefined}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -167,13 +182,25 @@ export const RecentTrackerModal: React.FC<RecentTrackerModalProps> = ({
                         {meta?.fullName}
                       </p>
 
-                      {record ? (
+                      {record && nextNumber ? (
                         <div className="space-y-1.5 mb-3">
-                          <div className="flex items-baseline justify-between bg-blue-50/70 border border-blue-200/80 rounded-lg px-2.5 py-1.5">
-                            <span className="text-[10px] font-semibold text-blue-800 uppercase">Last No.</span>
-                            <span className="font-mono text-base font-extrabold text-blue-700 tracking-wide">
-                              {record.stampNumber}
-                            </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5">
+                              <span className="text-[9px] font-semibold text-slate-500 uppercase block">
+                                Last Stamped
+                              </span>
+                              <span className="font-mono text-sm font-bold text-slate-700">
+                                {record.stampNumber}
+                              </span>
+                            </div>
+                            <div className="bg-blue-50 border border-blue-200 rounded-lg px-2 py-1.5 group-hover:bg-blue-600 group-hover:border-blue-600 transition-colors">
+                              <span className="text-[9px] font-bold text-blue-700 group-hover:text-blue-100 uppercase block">
+                                Next No.
+                              </span>
+                              <span className="font-mono text-sm font-extrabold text-blue-700 group-hover:text-white tracking-wide">
+                                {nextNumber}
+                              </span>
+                            </div>
                           </div>
                           <div
                             className="text-[11px] font-medium text-slate-700 truncate bg-slate-50 px-2 py-1 rounded border border-slate-100"
@@ -193,26 +220,28 @@ export const RecentTrackerModal: React.FC<RecentTrackerModalProps> = ({
                       <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             onUseNumber(type, record.stampNumber);
                             onClose();
                           }}
-                          className="flex-1 py-1.5 px-2 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors truncate"
+                          className="py-1.5 px-2.5 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors truncate"
                           title={`Reuse last stamp number (${record.stampNumber})`}
                         >
-                          Use {record.stampNumber}
+                          Reuse {record.stampNumber}
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             onUseNumber(type, nextNumber);
                             onClose();
                           }}
-                          className="flex-1 py-1.5 px-2 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center gap-1 truncate shadow-2xs"
-                          title={`Apply next sequential number (${nextNumber})`}
+                          className="flex-1 py-1.5 px-2 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center gap-1 truncate shadow-2xs font-mono"
+                          title={`Auto-number next (${nextNumber})`}
                         >
-                          <Plus className="w-3 h-3 shrink-0" />
                           <span>Next: {nextNumber}</span>
+                          <ArrowRight className="w-3 h-3 shrink-0" />
                         </button>
                       </div>
                     )}
@@ -250,14 +279,22 @@ export const RecentTrackerModal: React.FC<RecentTrackerModalProps> = ({
                         <th className="py-2.5 px-3">Downloaded File & Subject</th>
                         <th className="py-2.5 px-3">Pages</th>
                         <th className="py-2.5 px-3">Timestamp</th>
-                        <th className="py-2.5 px-3 text-right">Actions</th>
+                        <th className="py-2.5 px-3 text-right">Auto-Number Next</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {trackerState.history.map((item) => {
                         const nextSeq = incrementDocumentNumber(item.stampNumber, 1);
                         return (
-                          <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                          <tr
+                            key={item.id}
+                            onClick={() => {
+                              onUseNumber(item.docType, nextSeq);
+                              onClose();
+                            }}
+                            className="hover:bg-blue-50/50 transition-colors cursor-pointer"
+                            title={`Click to auto-number next ${item.docType}: ${nextSeq}`}
+                          >
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <span className="font-mono text-[11px] font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                                 {item.docType}
@@ -292,19 +329,23 @@ export const RecentTrackerModal: React.FC<RecentTrackerModalProps> = ({
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     onUseNumber(item.docType, nextSeq);
                                     onClose();
                                   }}
-                                  className="px-2 py-1 text-[10px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded transition-colors inline-flex items-center gap-1"
-                                  title={`Queue next number ${nextSeq}`}
+                                  className="px-2.5 py-1 text-[10px] font-bold font-mono text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white border border-blue-200 rounded transition-colors inline-flex items-center gap-1"
+                                  title={`Auto-number next ${item.docType}: ${nextSeq}`}
                                 >
-                                  <span>+1 ({nextSeq})</span>
+                                  <span>Next: {nextSeq}</span>
                                   <ArrowRight className="w-2.5 h-2.5" />
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => onDeleteHistoryItem(item.id)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteHistoryItem(item.id);
+                                  }}
                                   className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
                                   title="Remove entry"
                                 >

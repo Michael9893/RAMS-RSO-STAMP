@@ -5,6 +5,7 @@ import {
   AlertCircle,
   X,
   ListFilter,
+  Mail,
 } from 'lucide-react';
 import { TopNavbar } from './components/TopNavbar';
 import { PdfDropzone } from './components/PdfDropzone';
@@ -13,6 +14,7 @@ import { StampControls } from './components/StampControls';
 import { DownloadModal } from './components/DownloadModal';
 import { DocumentInfoModal } from './components/DocumentInfoModal';
 import { RecentTrackerModal } from './components/RecentTrackerModal';
+import { EmailAndExcelWorkspace } from './components/EmailAndExcelWorkspace';
 import {
   StampConfig,
   ExtraTextStamp,
@@ -35,6 +37,12 @@ import {
   clearRecentTracker,
   removeTrackedHistoryItem,
 } from './utils/recentTracker';
+import {
+  loadSavedCustomSubjects,
+  saveCustomSubject as persistCustomSubject,
+  removeSavedCustomSubject as deleteCustomSubject,
+} from './utils/customSubjects';
+import { ParsedEmailInfo } from './utils/emailParser';
 
 export default function App() {
   const [pdfBytes, setPdfBytes] = useState<ArrayBuffer | null>(null);
@@ -47,7 +55,12 @@ export default function App() {
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState<boolean>(false);
   const [isMetadataModalOpen, setIsMetadataModalOpen] = useState<boolean>(false);
   const [isTrackerModalOpen, setIsTrackerModalOpen] = useState<boolean>(false);
+  const [isEmailExcelModalOpen, setIsEmailExcelModalOpen] = useState<boolean>(false);
+  const [emailExcelInitialTab, setEmailExcelInitialTab] = useState<'extract' | 'excel' | 'reply'>('extract');
   const [trackerState, setTrackerState] = useState<RecentTrackerState>(() => loadRecentTracker());
+  const [savedCustomSubjects, setSavedCustomSubjects] = useState<string[]>(() => loadSavedCustomSubjects());
+  const [lastDownloadedFilename, setLastDownloadedFilename] = useState<string>('');
+  const [extractedEmailInfo, setExtractedEmailInfo] = useState<ParsedEmailInfo | null>(null);
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Categorized Document Information (Name, Subject, Dates, Personnel, Approval)
@@ -92,7 +105,11 @@ export default function App() {
   };
 
   // Helper to load a PDF from ArrayBuffer or Uint8Array
-  const loadPdfBytes = async (data: ArrayBuffer | Uint8Array, name: string) => {
+  const loadPdfBytes = async (
+    data: ArrayBuffer | Uint8Array,
+    name: string,
+    customToastText?: string
+  ) => {
     setIsProcessing(true);
     try {
       let rawBytes = data instanceof Uint8Array ? data : new Uint8Array(data);
@@ -142,6 +159,7 @@ export default function App() {
       setCurrentPage(1);
       setStamp((prev) => ({ ...prev, pageNumber: 1 }));
       setActiveStampId('primary');
+      setLastDownloadedFilename('');
 
       // Extract verbatim text + spatial line geometry from PDF
       let extractedFullText = '';
@@ -177,7 +195,10 @@ export default function App() {
         }));
       }
 
-      showToast(`Loaded ${name} (${doc.numPages} page${doc.numPages > 1 ? 's' : ''}) - Subject: "${newDocMetadata.subject}"`);
+      showToast(
+        customToastText ||
+          `Loaded ${name} (${doc.numPages} page${doc.numPages > 1 ? 's' : ''}) - Subject: "${newDocMetadata.subject}"`
+      );
     } catch (err: any) {
       console.error('Failed to load PDF bytes:', err);
       showToast('Could not parse PDF. Please verify it is a valid PDF document or image file.', 'error');
@@ -201,11 +222,13 @@ export default function App() {
         /\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(file.name) ||
         !isPdf
       ) {
-        // Image format or non-PDF binary: convert into vector A4 PDF
         const convertedPdf = await convertImageToPdfBytes(arrayBuffer, file.name);
         const pdfName = file.name.replace(/\.[^/.]+$/, '') + '.pdf';
-        await loadPdfBytes(convertedPdf, pdfName);
-        showToast(`Converted image "${file.name}" to PDF successfully!`);
+        await loadPdfBytes(
+          convertedPdf,
+          pdfName,
+          `Converted image "${file.name}" to PDF successfully!`
+        );
       } else {
         await loadPdfBytes(arrayBuffer, file.name);
       }
@@ -333,6 +356,7 @@ export default function App() {
       );
 
       downloadPdfBlob(finalBytes, customFilename);
+      setLastDownloadedFilename(customFilename);
 
       // Track the last downloaded and stamped PDF for RSO, MEMO ES/FWA, MEMO_ATT/ATA, RAO_RMC, U_MEMO, NOV
       setTrackerState((prev) =>
@@ -359,6 +383,72 @@ export default function App() {
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  const handleSaveCustomSubject = (rawSubject: string) => {
+    const res = persistCustomSubject(rawSubject);
+    setSavedCustomSubjects(res.subjects);
+    if (!res.normalized || res.normalized.length < 2) {
+      showToast('Enter a subject before saving.', 'error');
+      return;
+    }
+    if (res.added) {
+      showToast(`Saved custom subject: "${res.normalized}"`);
+    } else {
+      showToast(`Custom subject "${res.normalized}" is already in your list`);
+    }
+  };
+
+  const handleRemoveSavedCustomSubject = (subject: string) => {
+    const next = deleteCustomSubject(subject);
+    setSavedCustomSubjects(next);
+    showToast(`Removed saved subject "${subject}"`);
+  };
+
+  const handleApplyExtractedEmail = (parsed: ParsedEmailInfo) => {
+    setExtractedEmailInfo(parsed);
+    const matchedDocType = GOVERNMENT_DOCUMENT_TYPES.find((d) => d.id === parsed.docType);
+    setStamp((prev) => ({
+      ...prev,
+      documentType: parsed.docType,
+      prefix: matchedDocType ? matchedDocType.defaultPrefix : prev.prefix,
+      number: parsed.controlNo || prev.number,
+    }));
+    setMetadata((prev) => ({
+      ...prev,
+      subject: parsed.subject || prev.subject,
+      documentType: parsed.docType,
+      documentNumber: parsed.controlNo || prev.documentNumber,
+      series: `Series of ${parsed.seriesYear || new Date().getFullYear()}`,
+      annexRef: parsed.drn || prev.annexRef,
+      bodyParagraph: parsed.description || prev.bodyParagraph,
+      dates: {
+        ...prev.dates,
+        documentDate: parsed.dateOfRso || prev.dates.documentDate,
+        effectiveDateRange: parsed.effectiveDates || prev.dates.effectiveDateRange,
+      },
+      personnel:
+        parsed.concernedStaffList.length > 0
+          ? parsed.concernedStaffList.map((p) => ({
+              id: p.id,
+              name: p.name,
+              position: p.roleOrOffice || 'Staff',
+              division: parsed.concernedOffice || 'Department Office',
+              classification: 'Official Business',
+            }))
+          : prev.personnel,
+      approval: {
+        ...prev.approval,
+        issuingOffice: parsed.originatingOffice || prev.approval.issuingOffice,
+        annexRef: parsed.drn || prev.approval.annexRef,
+      },
+      event: {
+        purpose: parsed.subject || prev.event.purpose,
+        venue: parsed.venue || prev.event.venue,
+      },
+      notes: parsed.remarks || prev.notes,
+    }));
+    showToast('Applied extracted email details & subject to current document!');
   };
 
   const handleUseTrackedNumber = (docType: GovernmentDocType, stampNumber: string) => {
@@ -411,6 +501,10 @@ export default function App() {
         onOpenUploadModal={() => setIsUploadModalOpen(true)}
         onOpenMetadataModal={() => setIsMetadataModalOpen(true)}
         onOpenTrackerModal={() => setIsTrackerModalOpen(true)}
+        onOpenEmailExcelModal={() => {
+          setEmailExcelInitialTab('extract');
+          setIsEmailExcelModalOpen(true);
+        }}
       />
 
       {/* 2. MAIN WORKSPACE CONTAINER */}
@@ -426,8 +520,10 @@ export default function App() {
                 stamp={stamp}
                 extraTexts={extraTexts}
                 activeStampId={activeStampId}
+                metadata={metadata}
                 extractedFullText={metadata.fullVerbatimText}
                 pagesText={metadata.pagesText}
+                lastDownloadedFilename={lastDownloadedFilename}
                 onPageChange={(page) => {
                   setCurrentPage(page);
                   if (!stamp.applyToAllPages) {
@@ -439,6 +535,8 @@ export default function App() {
                 onExtraTextPositionChange={handleExtraTextPositionChange}
                 onStampNudge={handleStampNudge}
                 onApplyStampNumber={handleApplyStampNumber}
+                onApplyExtractedEmail={handleApplyExtractedEmail}
+                onShowToast={showToast}
               />
 
               {/* Quick Floating Pill: Document Info Drawer Access */}
@@ -463,7 +561,6 @@ export default function App() {
               extraTexts={extraTexts}
               activeStampId={activeStampId}
               metadata={metadata}
-              pdfSubject={extractedPdfSubject}
               trackerState={trackerState}
               currentPage={currentPage}
               totalPages={totalPages}
@@ -473,7 +570,6 @@ export default function App() {
               onUpdateExtraText={handleUpdateExtraText}
               onDeleteExtraText={handleDeleteExtraText}
               onSelectActiveStamp={setActiveStampId}
-              onSubjectChange={(subject) => handleUpdateMetadata({ subject })}
               onStampNudge={handleStampNudge}
               onDownload={handleOpenDownloadModal}
               onOpenTrackerModal={() => setIsTrackerModalOpen(true)}
@@ -488,6 +584,10 @@ export default function App() {
               trackerState={trackerState}
               onOpenTrackerModal={() => setIsTrackerModalOpen(true)}
               onUseTrackedNumber={handleUseTrackedNumber}
+              onOpenEmailExcelHub={() => {
+                setEmailExcelInitialTab('extract');
+                setIsEmailExcelModalOpen(true);
+              }}
             />
           </div>
         )}
@@ -504,8 +604,17 @@ export default function App() {
         extraTexts={extraTexts}
         metadata={metadata}
         pdfSubject={extractedPdfSubject}
+        savedCustomSubjects={savedCustomSubjects}
+        extractedEmailInfo={extractedEmailInfo}
         isProcessing={isProcessing}
         onClose={() => setIsDownloadModalOpen(false)}
+        onSaveCustomSubject={handleSaveCustomSubject}
+        onRemoveSavedCustomSubject={handleRemoveSavedCustomSubject}
+        onOpenEmailReplyModal={(tab) => {
+          setEmailExcelInitialTab(tab);
+          setIsEmailExcelModalOpen(true);
+        }}
+        onShowToast={(text) => showToast(text)}
         onConfirmDownload={handleConfirmDownload}
       />
 
@@ -528,6 +637,49 @@ export default function App() {
         onClearTracker={handleClearTracker}
         onDeleteHistoryItem={handleDeleteTrackedItem}
       />
+
+      {/* 5B. EMAIL PASTE EXTRACT, EXCEL LOG & REPLY EMAIL HUB MODAL */}
+      {isEmailExcelModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 z-50 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-6xl w-full h-[90vh] flex flex-col shadow-2xl relative border border-slate-200 overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                  <Mail className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm md:text-base font-bold text-slate-900">
+                    Email Extract · RAMS Excel Row (13 Columns) · RSO Reply Email
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Paste email text to categorize details, copy tab-separated Excel log rows, or reply confirming completion
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEmailExcelModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-200/60 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <EmailAndExcelWorkspace
+              metadata={metadata}
+              stamp={stamp}
+              totalPages={totalPages}
+              hasActivePdf={Boolean(pdfDocument)}
+              lastDownloadedFilename={lastDownloadedFilename}
+              initialSubTab={emailExcelInitialTab}
+              onApplyExtractedInfo={(parsed) => {
+                handleApplyExtractedEmail(parsed);
+                setIsEmailExcelModalOpen(false);
+              }}
+              onShowToast={showToast}
+            />
+          </div>
+        </div>
+      )}
 
       {/* 6. UPLOAD MODAL (when document is already open) */}
       {isUploadModalOpen && (

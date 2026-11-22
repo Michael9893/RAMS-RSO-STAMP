@@ -26,7 +26,7 @@ export interface RenderedPageInfo {
  * Returns the byte index of the start of the PDF header, or -1 if not found.
  */
 export function findPdfHeaderOffset(bytes: Uint8Array): number {
-  const limit = Math.min(bytes.length - 4, 4096);
+  const limit = Math.min(bytes.length - 4, 65536);
   for (let i = 0; i <= limit; i++) {
     if (
       bytes[i] === 0x25 && // %
@@ -56,8 +56,10 @@ export async function loadPdfDocument(data: ArrayBuffer | Uint8Array) {
   try {
     const loadingTask = pdfjsLib.getDocument({
       data: clonedBytes,
-      cMapUrl: `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/cmaps/`,
+      cMapUrl: '/pdfjs/cmaps/',
       cMapPacked: true,
+      standardFontDataUrl: '/pdfjs/standard_fonts/',
+      useSystemFonts: true,
     });
     return await loadingTask.promise;
   } catch (err: any) {
@@ -72,8 +74,10 @@ export async function loadPdfDocument(data: ArrayBuffer | Uint8Array) {
       const repairedBytes = await repairDoc.save();
       const retryTask = pdfjsLib.getDocument({
         data: repairedBytes,
-        cMapUrl: `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/cmaps/`,
+        cMapUrl: '/pdfjs/cmaps/',
         cMapPacked: true,
+        standardFontDataUrl: '/pdfjs/standard_fonts/',
+        useSystemFonts: true,
       });
       return await retryTask.promise;
     } catch (repairErr) {
@@ -115,6 +119,13 @@ export async function renderPdfPageToCanvas(
   if (!ctx) {
     throw new Error('Canvas 2D context not available');
   }
+
+  // Paint crisp white background before rendering so transparent/cropped PDFs never show artifacts or stale pixels
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -178,6 +189,7 @@ interface PositionedTextChunk {
   vx: number;
   vy: number;
   width: number;
+  avgCharWidth: number;
 }
 
 export async function extractFullTextFromPdf(pdfDoc: pdfjsLib.PDFDocumentProxy): Promise<{
@@ -208,27 +220,33 @@ export async function extractFullTextFromPdf(pdfDoc: pdfjsLib.PDFDocumentProxy):
             hasEOL?: boolean;
             transform?: number[];
           };
-          const rawStr = textItem.str;
-          if (!rawStr || !rawStr.trim()) continue;
+          const rawStr = textItem.str || '';
+          const cleanedStr = rawStr.replace(/\u00A0/g, ' ');
+          if (!cleanedStr.trim()) continue;
 
           const t = textItem.transform;
           let vx = 0;
           let vy = 0;
+          let fontScale = 10;
           if (t && t.length >= 6) {
             vx = m[0] * t[4] + m[2] * t[5] + m[4];
             vy = m[1] * t[4] + m[3] * t[5] + m[5];
+            fontScale = Math.max(4, Math.hypot(t[0], t[1]));
           }
 
+          const charLen = Math.max(1, cleanedStr.trim().length);
           const estimatedWidth =
             typeof textItem.width === 'number' && textItem.width > 0
               ? textItem.width
-              : rawStr.trim().length * 5;
+              : charLen * (fontScale * 0.5);
+          const avgCharWidth = Math.max(2.5, Math.min(14, estimatedWidth / charLen));
 
           chunks.push({
-            str: rawStr,
+            str: cleanedStr,
             vx,
             vy,
             width: estimatedWidth,
+            avgCharWidth,
           });
         }
       }
@@ -273,16 +291,18 @@ export async function extractFullTextFromPdf(pdfDoc: pdfjsLib.PDFDocumentProxy):
             lineText = chunk.str.trimStart();
           } else {
             const gap = prevEndX !== null ? chunk.vx - prevEndX : 0;
+            const spaceThreshold = Math.max(1.8, chunk.avgCharWidth * 0.28);
+            const hasExplicitBoundarySpace =
+              lineText.endsWith(' ') || chunk.str.startsWith(' ');
             const needsSpace =
-              !lineText.endsWith(' ') &&
-              !chunk.str.startsWith(' ') &&
-              (gap > 1.5 || lineText.endsWith(':') || /^[A-Za-z0-9]/.test(trimmedChunk));
+              !hasExplicitBoundarySpace &&
+              (gap > spaceThreshold || (lineText.endsWith(':') && gap > 0.4));
             lineText += (needsSpace ? ' ' : '') + chunk.str.trimStart();
           }
           prevEndX = chunk.vx + chunk.width;
         }
 
-        const cleanedLine = lineText.replace(/\s+/g, ' ').trim();
+        const cleanedLine = lineText.replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
         if (!cleanedLine) continue;
 
         pageLines.push(cleanedLine);

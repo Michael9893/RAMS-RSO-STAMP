@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { UploadCloud, Stamp, History, Clock, Plus } from 'lucide-react';
+import { UploadCloud, Stamp, History, Clock, ArrowRight, Mail } from 'lucide-react';
 import { GOVERNMENT_DOC_TYPES, GovernmentDocType } from '../utils/filenameGenerator';
 import { incrementDocumentNumber } from '../utils/pdfStamper';
 import { RecentTrackerState, formatRelativeTime } from '../utils/recentTracker';
@@ -9,6 +9,7 @@ interface PdfDropzoneProps {
   trackerState?: RecentTrackerState;
   onOpenTrackerModal?: () => void;
   onUseTrackedNumber?: (docType: GovernmentDocType, stampNumber: string) => void;
+  onOpenEmailExcelHub?: () => void;
 }
 
 export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
@@ -16,6 +17,7 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
   trackerState,
   onOpenTrackerModal,
   onUseTrackedNumber,
+  onOpenEmailExcelHub,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -99,6 +101,16 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
           >
             Browse PDF Document
           </button>
+          {onOpenEmailExcelHub && (
+            <button
+              type="button"
+              onClick={onOpenEmailExcelHub}
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold rounded-lg border border-slate-200 transition-all flex items-center gap-2"
+            >
+              <Mail className="w-4 h-4 text-blue-600" />
+              <span>Email Extract · Excel · Reply</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -115,7 +127,7 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
                   Recent Stamped & Downloaded Tracker
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Last stamped number and downloaded file for each document category
+                  Click any category card below to auto-number the next sequential number
                 </p>
               </div>
             </div>
@@ -134,14 +146,29 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
             {GOVERNMENT_DOC_TYPES.map((type) => {
               const record = trackerState.lastByType[type];
               const nextNum = record ? incrementDocumentNumber(record.stampNumber, 1) : null;
+              const isClickable = Boolean(record && nextNum && onUseTrackedNumber);
               return (
                 <div
                   key={type}
+                  onClick={() => {
+                    if (isClickable && nextNum) {
+                      onUseTrackedNumber!(type, nextNum);
+                    }
+                  }}
+                  role={isClickable ? 'button' : undefined}
+                  tabIndex={isClickable ? 0 : undefined}
+                  onKeyDown={(e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && isClickable && nextNum) {
+                      e.preventDefault();
+                      onUseTrackedNumber!(type, nextNum);
+                    }
+                  }}
                   className={`rounded-xl border p-2.5 flex flex-col justify-between transition-all ${
                     record
-                      ? 'bg-slate-50/70 border-slate-200 hover:border-blue-300'
+                      ? 'bg-slate-50/70 border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 hover:shadow-xs cursor-pointer group'
                       : 'bg-slate-50/40 border-slate-200/60'
                   }`}
+                  title={isClickable && nextNum ? `Click to auto-number next ${type}: ${nextNum}` : undefined}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-1 mb-1">
@@ -158,11 +185,11 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
 
                     {record ? (
                       <>
-                        <div className="font-mono text-sm font-extrabold text-blue-700 tracking-wide my-1">
-                          {record.stampNumber}
+                        <div className="text-[10px] text-slate-500 mt-1">
+                          Last: <span className="font-mono font-bold text-slate-700">{record.stampNumber}</span>
                         </div>
                         <div
-                          className="text-[10px] text-slate-600 truncate"
+                          className="text-[10px] text-slate-500 truncate mt-0.5"
                           title={record.filename}
                         >
                           {record.filename}
@@ -176,15 +203,10 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
                   </div>
 
                   {record && nextNum && onUseTrackedNumber && (
-                    <button
-                      type="button"
-                      onClick={() => onUseTrackedNumber(type, nextNum)}
-                      className="mt-2 w-full py-1 px-1.5 bg-white hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 hover:border-blue-600 rounded text-[10px] font-bold font-mono transition-colors flex items-center justify-center gap-0.5"
-                      title={`Queue next ${type} number (${nextNum})`}
-                    >
-                      <Plus className="w-2.5 h-2.5" />
-                      <span>Next {nextNum}</span>
-                    </button>
+                    <div className="mt-2 w-full py-1 px-1.5 bg-white group-hover:bg-blue-600 text-blue-700 group-hover:text-white border border-blue-200 group-hover:border-blue-600 rounded text-[10px] font-bold font-mono transition-colors flex items-center justify-between gap-1">
+                      <span className="truncate">Next: {nextNum}</span>
+                      <ArrowRight className="w-2.5 h-2.5 shrink-0" />
+                    </div>
                   )}
                 </div>
               );

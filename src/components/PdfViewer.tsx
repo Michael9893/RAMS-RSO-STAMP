@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import {
   ChevronLeft,
@@ -6,20 +6,20 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize2,
-  MousePointerClick,
-  Layers,
   AlignLeft,
   FileText,
   Search,
   Copy,
   Check,
-  Columns,
   Hash,
-  Sparkles,
+  Mail,
 } from 'lucide-react';
 import { renderPdfPageToCanvas, RenderedPageInfo } from '../utils/pdfRenderer';
 import { StampConfig, ExtraTextStamp } from '../utils/pdfStamper';
 import { StampOverlay } from './StampOverlay';
+import { CategorizedDocumentInfo } from '../types/documentMetadata';
+import { ParsedEmailInfo } from '../utils/emailParser';
+import { EmailAndExcelWorkspace } from './EmailAndExcelWorkspace';
 
 interface PdfViewerProps {
   pdfDocument: pdfjsLib.PDFDocumentProxy | null;
@@ -28,14 +28,18 @@ interface PdfViewerProps {
   stamp: StampConfig;
   extraTexts?: ExtraTextStamp[];
   activeStampId?: 'primary' | string;
+  metadata?: CategorizedDocumentInfo;
   extractedFullText?: string;
   pagesText?: { pageNumber: number; text: string }[];
+  lastDownloadedFilename?: string;
   onPageChange: (newPage: number) => void;
   onSelectActiveStamp?: (id: 'primary' | string) => void;
   onStampPositionChange: (xPercent: number, yPercent: number) => void;
   onExtraTextPositionChange?: (id: string, xPercent: number, yPercent: number) => void;
   onStampNudge: (deltaX: number, deltaY: number) => void;
   onApplyStampNumber?: (text: string) => void;
+  onApplyExtractedEmail?: (parsed: ParsedEmailInfo) => void;
+  onShowToast?: (text: string, type?: 'success' | 'error') => void;
 }
 
 export const PdfViewer: React.FC<PdfViewerProps> = ({
@@ -45,14 +49,18 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   stamp,
   extraTexts = [],
   activeStampId = 'primary',
+  metadata,
   extractedFullText = '',
   pagesText = [],
+  lastDownloadedFilename,
   onPageChange,
   onSelectActiveStamp,
   onStampPositionChange,
   onExtraTextPositionChange,
   onStampNudge,
   onApplyStampNumber,
+  onApplyExtractedEmail,
+  onShowToast,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -60,8 +68,8 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [renderedInfo, setRenderedInfo] = useState<RenderedPageInfo | null>(null);
   const [isRendering, setIsRendering] = useState<boolean>(false);
 
-  // View Mode: 'document' (visual canvas), 'split' (both), or 'text' (extracted text only)
-  const [viewMode, setViewMode] = useState<'document' | 'split' | 'text'>('document');
+  // View Mode: 'document' (visual canvas), 'email' (Email Paste Extract, Excel & Reply), or 'text' (extracted PDF text)
+  const [viewMode, setViewMode] = useState<'document' | 'email' | 'text'>('document');
   const [selectedTextPage, setSelectedTextPage] = useState<number | 'all'>('all');
   const [textSearchQuery, setTextSearchQuery] = useState<string>('');
   const [isTextCopied, setIsTextCopied] = useState<boolean>(false);
@@ -119,6 +127,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   // Handle keyboard arrow keys for nudging the stamp
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (viewMode !== 'document') return;
       if (
         document.activeElement?.tagName === 'INPUT' ||
         document.activeElement?.tagName === 'TEXTAREA' ||
@@ -127,7 +136,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
         return;
       }
 
-      const step = e.shiftKey ? 1.0 : 0.2; // percentage points
+      const step = e.shiftKey ? 1.0 : 0.2;
 
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -146,7 +155,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onStampNudge]);
+  }, [onStampNudge, viewMode]);
 
   // Click on canvas to jump the currently active stamp (primary or selected extra text) to that location
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -183,7 +192,6 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const shouldDisplayStampOnThisPage =
     stamp.applyToAllPages || stamp.pageNumber === currentPage;
 
-  // Active text to display in text inspector
   const displayText =
     selectedTextPage === 'all'
       ? extractedFullText
@@ -203,7 +211,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     <div className="flex flex-col h-full bg-slate-100 overflow-hidden relative">
       {/* Viewport Toolbar */}
       <div className="h-12 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0 z-10">
-        {/* Left: View Mode Tabs (Visual Canvas, Split View, Extracted Text) */}
+        {/* Left: View Mode Tabs (Visual PDF, Email Paste & Extract, Extracted Text) */}
         <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
           <button
             onClick={() => setViewMode('document')}
@@ -219,16 +227,16 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
           </button>
 
           <button
-            onClick={() => setViewMode('split')}
+            onClick={() => setViewMode('email')}
             className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
-              viewMode === 'split'
-                ? 'bg-white text-slate-900 shadow-2xs'
+              viewMode === 'email'
+                ? 'bg-white text-blue-700 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
-            title="View visual PDF and extracted text side-by-side"
+            title="Paste email text to extract & categorize all info, generate Excel row, and draft acknowledgement reply"
           >
-            <Columns className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Split View</span>
+            <Mail className="w-3.5 h-3.5 text-blue-600" />
+            <span>Email Extract · Excel · Reply</span>
           </button>
 
           <button
@@ -241,7 +249,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
             title="View all text extracted from the PDF file"
           >
             <AlignLeft className="w-3.5 h-3.5 text-blue-600" />
-            <span>Extracted Text</span>
+            <span className="hidden md:inline">Extracted PDF Text</span>
             {totalExtractedWords > 0 && (
               <span className="text-[10px] bg-blue-100 text-blue-800 font-mono px-1.5 py-0.2 rounded-full font-bold">
                 {totalExtractedWords}w
@@ -277,7 +285,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
         </div>
 
         {/* Right: Zoom Controls */}
-        {viewMode !== 'text' && (
+        {viewMode === 'document' && (
           <div className="flex items-center gap-1">
             <button
               onClick={handleZoomOut}
@@ -315,72 +323,80 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-hidden flex flex-col md:flex-row relative">
-        {/* 1. VISUAL PDF CANVAS VIEWPORT (Shown in 'document' or 'split') */}
-        {viewMode !== 'text' && (
-          <div
-            ref={containerRef}
-            className={`flex-1 overflow-auto p-4 md:p-6 flex items-start justify-center cursor-crosshair relative ${
-              viewMode === 'split' ? 'border-r border-slate-200' : ''
-            }`}
-            onClick={handleCanvasClick}
-          >
-            <div className="relative shadow-xl bg-white border border-slate-300 rounded-xs select-none">
-              {/* PDF Page Canvas */}
-              <canvas ref={canvasRef} className="block pointer-events-none" />
+      <div className="flex-1 overflow-hidden flex flex-col relative">
+        {/* 1. VISUAL PDF CANVAS VIEWPORT (kept mounted to prevent blank canvas on tab switches) */}
+        <div
+          ref={containerRef}
+          onClick={handleCanvasClick}
+          className={
+            viewMode === 'document'
+              ? 'flex-1 overflow-auto p-4 md:p-6 cursor-crosshair relative'
+              : 'hidden'
+          }
+        >
+          <div className="mx-auto w-fit relative shadow-xl bg-white border border-slate-300 rounded-xs select-none">
+            <canvas ref={canvasRef} className="block pointer-events-none" />
 
-              {/* Stamped Number Overlay */}
-              {shouldDisplayStampOnThisPage && renderedInfo && (
-                <StampOverlay
-                  stamp={stamp}
-                  containerWidth={renderedInfo.width}
-                  containerHeight={renderedInfo.height}
-                  scale={scale}
-                  isSelected={activeStampId === 'primary'}
-                  labelBadge="Doc No."
-                  onSelect={() => onSelectActiveStamp?.('primary')}
-                  onPositionChange={onStampPositionChange}
-                />
-              )}
+            {/* Stamped Number Overlay */}
+            {shouldDisplayStampOnThisPage && renderedInfo && (
+              <StampOverlay
+                stamp={stamp}
+                containerWidth={renderedInfo.width}
+                containerHeight={renderedInfo.height}
+                scale={scale}
+                isSelected={activeStampId === 'primary'}
+                labelBadge="Doc No."
+                onSelect={() => onSelectActiveStamp?.('primary')}
+                onPositionChange={onStampPositionChange}
+              />
+            )}
 
-              {/* Additional Text Overlays */}
-              {renderedInfo &&
-                extraTexts
-                  .filter((t) => t.applyToAllPages || t.pageNumber === currentPage)
-                  .map((extra, idx) => (
-                    <StampOverlay
-                      key={extra.id}
-                      stamp={extra}
-                      containerWidth={renderedInfo.width}
-                      containerHeight={renderedInfo.height}
-                      scale={scale}
-                      isSelected={activeStampId === extra.id}
-                      labelBadge={`Text #${idx + 1}`}
-                      onSelect={() => onSelectActiveStamp?.(extra.id)}
-                      onPositionChange={(x, y) => onExtraTextPositionChange?.(extra.id, x, y)}
-                    />
-                  ))}
+            {/* Additional Text Overlays */}
+            {renderedInfo &&
+              extraTexts
+                .filter((t) => t.applyToAllPages || t.pageNumber === currentPage)
+                .map((extra, idx) => (
+                  <StampOverlay
+                    key={extra.id}
+                    stamp={extra}
+                    containerWidth={renderedInfo.width}
+                    containerHeight={renderedInfo.height}
+                    scale={scale}
+                    isSelected={activeStampId === extra.id}
+                    labelBadge={`Text #${idx + 1}`}
+                    onSelect={() => onSelectActiveStamp?.(extra.id)}
+                    onPositionChange={(x, y) => onExtraTextPositionChange?.(extra.id, x, y)}
+                  />
+                ))}
 
-              {/* Render spinner */}
-              {isRendering && (
-                <div className="absolute inset-0 bg-white/50 backdrop-blur-xs flex items-center justify-center z-30">
-                  <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 text-white rounded-lg text-xs font-medium">
-                    <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>Rendering Page...</span>
-                  </div>
+            {/* Render spinner */}
+            {isRendering && (
+              <div className="absolute inset-0 bg-white/50 backdrop-blur-xs flex items-center justify-center z-30">
+                <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 text-white rounded-lg text-xs font-medium">
+                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <span>Rendering Page...</span>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
+        </div>
+
+        {/* 2. EMAIL PASTE EXTRACT, EXCEL & REPLY WORKSPACE (Replaces Split View) */}
+        {viewMode === 'email' && (
+          <EmailAndExcelWorkspace
+            metadata={metadata}
+            stamp={stamp}
+            totalPages={totalPages}
+            hasActivePdf={Boolean(pdfDocument)}
+            lastDownloadedFilename={lastDownloadedFilename}
+            onApplyExtractedInfo={onApplyExtractedEmail}
+            onShowToast={onShowToast}
+          />
         )}
 
-        {/* 2. EXTRACTED PDF TEXT SECTION (Shown in 'split' or 'text') */}
-        {(viewMode === 'text' || viewMode === 'split') && (
-          <div
-            className={`${
-              viewMode === 'text' ? 'flex-1' : 'w-full md:w-96 lg:w-[460px]'
-            } flex flex-col h-full bg-white border-l border-slate-200 overflow-hidden shadow-xs`}
-          >
+        {/* 3. EXTRACTED PDF TEXT SECTION */}
+        {viewMode === 'text' && (
+          <div className="flex-1 flex flex-col h-full bg-white overflow-hidden">
             {/* Extracted Text Header */}
             <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col gap-2 shrink-0">
               <div className="flex items-center justify-between">
@@ -466,7 +482,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                     return (
                       <div
                         key={pageItem.pageNumber}
-                        className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-2"
+                        className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-2 max-w-4xl mx-auto"
                       >
                         <div className="flex items-center justify-between pb-2 border-b border-slate-100 text-slate-500 text-[11px]">
                           <span className="font-bold text-slate-900 flex items-center gap-1.5">
@@ -478,7 +494,6 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                           </span>
                         </div>
 
-                        {/* Page Extracted Content with live search highlight */}
                         <div className="text-xs leading-relaxed whitespace-pre-wrap text-slate-800 select-text font-mono">
                           {pageText ? (
                             renderHighlightedText(pageText, textSearchQuery)
@@ -489,7 +504,6 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                           )}
                         </div>
 
-                        {/* Detected numbers/codes in this page */}
                         {onApplyStampNumber && words.some((w) => /\d/.test(w)) && (
                           <div className="pt-2 border-t border-slate-100">
                             <span className="text-[10px] text-slate-400 block mb-1">
@@ -563,4 +577,3 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
     )
   );
 }
-

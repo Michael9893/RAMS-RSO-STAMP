@@ -13,6 +13,9 @@ import {
   FileCheck2,
   Sparkles,
   RotateCcw,
+  Save,
+  Table2,
+  Mail,
 } from 'lucide-react';
 import { StampConfig, ExtraTextStamp, stampPdfDocument } from '../utils/pdfStamper';
 import { loadPdfDocument, renderPdfPageToCanvas } from '../utils/pdfRenderer';
@@ -26,6 +29,8 @@ import {
   extractSeriesYear,
   toSentenceCase,
 } from '../utils/filenameGenerator';
+import { buildExcelEntryFromContext, formatExcelTsv } from '../utils/excelFormatter';
+import { ParsedEmailInfo } from '../utils/emailParser';
 
 interface DownloadModalProps {
   isOpen: boolean;
@@ -37,8 +42,14 @@ interface DownloadModalProps {
   extraTexts?: ExtraTextStamp[];
   metadata?: CategorizedDocumentInfo;
   pdfSubject?: string;
+  savedCustomSubjects?: string[];
+  extractedEmailInfo?: ParsedEmailInfo | null;
   isProcessing: boolean;
   onClose: () => void;
+  onSaveCustomSubject?: (subject: string) => void;
+  onRemoveSavedCustomSubject?: (subject: string) => void;
+  onOpenEmailReplyModal?: (initialTab: 'excel' | 'reply') => void;
+  onShowToast?: (text: string) => void;
   onConfirmDownload: (
     selectedPages: number[],
     customFilename: string,
@@ -57,8 +68,14 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   extraTexts = [],
   metadata,
   pdfSubject,
+  savedCustomSubjects = [],
+  extractedEmailInfo = null,
   isProcessing,
   onClose,
+  onSaveCustomSubject,
+  onRemoveSavedCustomSubject,
+  onOpenEmailReplyModal,
+  onShowToast,
   onConfirmDownload,
 }) => {
   // Array of selected 1-indexed page numbers
@@ -256,11 +273,37 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   const matchedModalPreset = PRESET_FILENAME_SUBJECTS.find(
     (p) => toSentenceCase(p) === sentenceModalSubject
   );
+  const matchedModalSaved = savedCustomSubjects.find(
+    (s) => toSentenceCase(s) === sentenceModalSubject
+  );
+  const isModalSubjectPresetOrSaved = Boolean(matchedModalPreset || matchedModalSaved);
+  const canSaveModalSubject =
+    Boolean(onSaveCustomSubject) &&
+    sentenceModalSubject.length >= 2 &&
+    !isModalSubjectPresetOrSaved;
+
   const modalSubjectSelectValue = matchedModalPreset
     ? toSentenceCase(matchedModalPreset)
-    : sentencePdfSubjectModal && sentenceModalSubject === sentencePdfSubjectModal
-      ? '__PDF_SUBJECT__'
-      : '__CUSTOM__';
+    : matchedModalSaved
+      ? toSentenceCase(matchedModalSaved)
+      : sentencePdfSubjectModal && sentenceModalSubject === sentencePdfSubjectModal
+        ? '__PDF_SUBJECT__'
+        : '__CUSTOM__';
+
+  const handleQuickCopyExcelRow = () => {
+    const entry = buildExcelEntryFromContext({
+      metadata: metadata
+        ? { ...metadata, subject: customSubject || metadata.subject }
+        : undefined,
+      stamp,
+      docType: activeDocType,
+      totalPages: selectedPages.length > 0 ? selectedPages.length : totalPages,
+      emailInfo: extractedEmailInfo,
+    });
+    const tsv = formatExcelTsv(entry, false);
+    navigator.clipboard.writeText(tsv);
+    onShowToast?.('Copied 13-column Excel row to clipboard!');
+  };
 
   return (
     <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 z-50 animate-in fade-in duration-150">
@@ -501,22 +544,53 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                         {preset}
                       </option>
                     ))}
+                    {savedCustomSubjects.length > 0 && (
+                      <optgroup label="Saved Custom Subjects">
+                        {savedCustomSubjects.map((saved) => (
+                          <option key={saved} value={toSentenceCase(saved)}>
+                            {saved}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                     {modalSubjectSelectValue === '__CUSTOM__' && (
                       <option value="__CUSTOM__">
                         Custom: {sentenceModalSubject || 'Official issuance'}
                       </option>
                     )}
                   </select>
-                  <input
-                    type="text"
-                    value={customSubject}
-                    onChange={(e) => {
-                      setCustomSubject(e.target.value);
-                      setIsManualFilenameEdit(false);
-                    }}
-                    placeholder="e.g. Official station"
-                    className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white focus:outline-none focus:border-blue-500 font-medium"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={customSubject}
+                      onChange={(e) => {
+                        setCustomSubject(e.target.value);
+                        setIsManualFilenameEdit(false);
+                      }}
+                      placeholder="e.g. Official station"
+                      className="flex-1 min-w-0 px-2 py-1 text-xs border border-slate-300 rounded bg-white focus:outline-none focus:border-blue-500 font-medium"
+                    />
+                    {onSaveCustomSubject && (
+                      <button
+                        type="button"
+                        disabled={!canSaveModalSubject}
+                        onClick={() => onSaveCustomSubject(customSubject)}
+                        className={`px-2.5 py-1 rounded text-[11px] font-bold border flex items-center gap-1 shrink-0 transition-colors ${
+                          canSaveModalSubject
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                            : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                        }`}
+                        title={
+                          isModalSubjectPresetOrSaved
+                            ? 'Already saved in subjects'
+                            : 'Save custom subject for future downloads'
+                        }
+                      >
+                        <Save className="w-3 h-3" />
+                        <span>Save</span>
+                      </button>
+                    )}
+                  </div>
                   <div className="flex flex-wrap gap-1">
                     {PRESET_FILENAME_SUBJECTS.map((preset) => {
                       const isSelected =
@@ -539,6 +613,47 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                           {isSelected && <Check className="w-2.5 h-2.5 shrink-0" />}
                           <span>{preset}</span>
                         </button>
+                      );
+                    })}
+                    {savedCustomSubjects.map((saved) => {
+                      const isSelected =
+                        sentenceModalSubject === toSentenceCase(saved);
+                      return (
+                        <div
+                          key={saved}
+                          className={`inline-flex items-center rounded text-[10px] font-medium border transition-colors ${
+                            isSelected
+                              ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs font-semibold'
+                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomSubject(toSentenceCase(saved));
+                              setIsManualFilenameEdit(false);
+                            }}
+                            className="px-2 py-1 flex items-center gap-1 text-left"
+                            title={`Use saved custom subject "${saved}"`}
+                          >
+                            {isSelected && <Check className="w-2.5 h-2.5 shrink-0" />}
+                            <span>{saved}</span>
+                          </button>
+                          {onRemoveSavedCustomSubject && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveSavedCustomSubject(saved)}
+                              className={`pr-1.5 pl-0.5 py-1 transition-colors ${
+                                isSelected
+                                  ? 'text-emerald-100 hover:text-white'
+                                  : 'text-emerald-600/70 hover:text-rose-600'
+                              }`}
+                              title={`Delete saved subject "${saved}"`}
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -649,6 +764,32 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
 
             {/* Modal Actions Footer */}
             <div className="pt-3 border-t border-slate-200 space-y-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleQuickCopyExcelRow}
+                  className="py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                  title="Copy 13-column Excel row (Ctrl+V directly into Excel)"
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Copy Excel Row</span>
+                </button>
+                {onOpenEmailReplyModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenEmailReplyModal('reply');
+                    }}
+                    className="py-1.5 px-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                    title="Open Reply Email generator (Acknowledge & Done Processing RSO)"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Reply Email (Done)</span>
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
                 disabled={isProcessing || selectedPages.length === 0}

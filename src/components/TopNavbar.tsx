@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, RotateCcw, Upload, ListFilter, History } from 'lucide-react';
+import { Download, RotateCcw, Upload, ListFilter, History, Mail } from 'lucide-react';
 
 interface TopNavbarProps {
   filename: string | null;
@@ -13,6 +13,7 @@ interface TopNavbarProps {
   onOpenUploadModal: () => void;
   onOpenMetadataModal: () => void;
   onOpenTrackerModal: () => void;
+  onOpenEmailExcelModal: () => void;
 }
 
 export const TopNavbar: React.FC<TopNavbarProps> = ({
@@ -27,6 +28,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   onOpenUploadModal,
   onOpenMetadataModal,
   onOpenTrackerModal,
+  onOpenEmailExcelModal,
 }) => {
   return (
     <header className="h-16 bg-white border-b border-slate-200 px-4 md:px-6 flex items-center justify-between gap-4 shrink-0 shadow-xs z-30">
@@ -66,6 +68,15 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
         >
           <Upload className="w-3.5 h-3.5 text-slate-500" />
           <span className="hidden sm:inline">Upload PDF</span>
+        </button>
+
+        <button
+          onClick={onOpenEmailExcelModal}
+          className="px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50/80 hover:bg-indigo-100 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap border border-indigo-200 shadow-2xs"
+          title="Email Paste Extract, 13-Column Excel Log, and RSO Acknowledgement Reply"
+        >
+          <Mail className="w-3.5 h-3.5 text-indigo-600" />
+          <span className="hidden sm:inline">Email &amp; Excel</span>
         </button>
 
         <button

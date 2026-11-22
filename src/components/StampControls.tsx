@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Hash,
-  Palette,
   Type,
   Maximize,
   ChevronUp,
@@ -12,11 +11,7 @@ import {
   Check,
   Settings2,
   FileCheck2,
-  ShieldAlert,
-  Award,
   Sparkles,
-  HelpCircle,
-  RotateCcw,
   History,
   Plus,
   Trash2,
@@ -34,8 +29,6 @@ import {
   getGovernmentFilenameParts,
   GOVERNMENT_DOC_TYPES,
   GovernmentDocType,
-  PRESET_FILENAME_SUBJECTS,
-  toSentenceCase,
 } from '../utils/filenameGenerator';
 import { RecentTrackerState, formatRelativeTime } from '../utils/recentTracker';
 
@@ -44,7 +37,6 @@ interface StampControlsProps {
   extraTexts?: ExtraTextStamp[];
   activeStampId?: 'primary' | string;
   metadata?: CategorizedDocumentInfo;
-  pdfSubject?: string;
   trackerState?: RecentTrackerState;
   currentPage: number;
   totalPages: number;
@@ -54,20 +46,11 @@ interface StampControlsProps {
   onUpdateExtraText?: (id: string, updated: Partial<ExtraTextStamp>) => void;
   onDeleteExtraText?: (id: string) => void;
   onSelectActiveStamp?: (id: 'primary' | string) => void;
-  onSubjectChange?: (subject: string) => void;
   onStampNudge: (deltaX: number, deltaY: number) => void;
   onDownload: () => void;
   onOpenTrackerModal?: () => void;
   onUseTrackedNumber?: (docType: GovernmentDocType, stampNumber: string) => void;
 }
-
-const INK_COLORS = [
-  { name: 'Official Blue', hex: '#0038a8', desc: 'Government Standard Ink' },
-  { name: 'Stamp Red', hex: '#b91c1c', desc: 'Urgent / Priority' },
-  { name: 'Official Black', hex: '#111827', desc: 'Standard Black' },
-  { name: 'Registry Purple', hex: '#6b21a8', desc: 'Registry Stamp' },
-  { name: 'Approval Green', hex: '#047857', desc: 'Approval Green' },
-];
 
 const PRESET_POSITIONS = [
   { name: 'Order No. Underline', xPercent: 16.5, yPercent: 13.8, desc: 'Exact "No. ______" Line' },
@@ -76,14 +59,11 @@ const PRESET_POSITIONS = [
   { name: 'Bottom Signoff', xPercent: 68, yPercent: 88, desc: 'Approval Line' },
 ];
 
-const QUICK_SYMBOLS = ['#', '-', '/', '_', '.', 'No.', '2026', '()'];
-
 export const StampControls: React.FC<StampControlsProps> = ({
   stamp,
   extraTexts = [],
   activeStampId = 'primary',
   metadata,
-  pdfSubject,
   trackerState,
   currentPage,
   totalPages,
@@ -93,7 +73,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
   onUpdateExtraText,
   onDeleteExtraText,
   onSelectActiveStamp,
-  onSubjectChange,
   onStampNudge,
   onDownload,
   onOpenTrackerModal,
@@ -108,7 +87,7 @@ export const StampControls: React.FC<StampControlsProps> = ({
   const activeTarget = activeExtraText || stamp;
 
   const updateActiveTargetStyle = (
-    updated: Partial<Pick<StampConfig, 'fontFamily' | 'fontSize' | 'color' | 'rotation' | 'boxStyle' | 'xPercent' | 'yPercent' | 'applyToAllPages'>>
+    updated: Partial<Pick<StampConfig, 'fontFamily' | 'fontSize' | 'boxStyle' | 'xPercent' | 'yPercent' | 'applyToAllPages'>>
   ) => {
     if (activeExtraText && onUpdateExtraText) {
       onUpdateExtraText(activeExtraText.id, updated);
@@ -121,20 +100,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
     totalPages,
   });
   const liveFilenamePreview = filenameParts.fullFilename;
-  const activeSubjectText = metadata?.subject || pdfSubject || '';
-  const sentenceActiveSubject = toSentenceCase(activeSubjectText);
-  const sentencePdfSubject = pdfSubject ? toSentenceCase(pdfSubject) : '';
-  const isSubjectCustomized =
-    Boolean(sentencePdfSubject) &&
-    sentenceActiveSubject !== sentencePdfSubject;
-  const matchedPreset = PRESET_FILENAME_SUBJECTS.find(
-    (p) => toSentenceCase(p) === sentenceActiveSubject
-  );
-  const dropdownSubjectValue = matchedPreset
-    ? toSentenceCase(matchedPreset)
-    : sentencePdfSubject && sentenceActiveSubject === sentencePdfSubject
-      ? '__PDF_SUBJECT__'
-      : '__CUSTOM__';
 
   // Keep typed input in sync when stamp.number is updated externally
   useEffect(() => {
@@ -154,12 +119,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
       setTypedInput(formatted);
       onStampChange({ number: formatted });
     }
-  };
-
-  const handleInsertSymbol = (sym: string) => {
-    const nextVal = typedInput + sym;
-    setTypedInput(nextVal);
-    onStampChange({ number: nextVal });
   };
 
   const handleIncrement = (amount: number) => {
@@ -309,7 +268,7 @@ export const StampControls: React.FC<StampControlsProps> = ({
 
           {/* Live Government Filename Preview */}
           <div className="pt-1.5 border-t border-slate-200/80">
-            <div className="p-2.5 bg-blue-50/90 border border-blue-200 rounded-lg space-y-2">
+            <div className="p-2 bg-blue-50/90 border border-blue-200 rounded-lg space-y-1">
               <div className="flex items-center justify-between text-[10px] text-blue-900 font-semibold">
                 <span className="flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-blue-600" />
@@ -317,108 +276,8 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 </span>
                 <span className="text-[9px] text-blue-600 font-mono">Format: [TYPE] [NO] s [YR]-[SUBJ]</span>
               </div>
-
-              <div className="bg-white p-2 rounded border border-blue-300 shadow-2xs space-y-1.5">
-                <div className="font-mono text-[10px] font-bold text-slate-900 break-all">
-                  {liveFilenamePreview}
-                </div>
-
-                {onSubjectChange && (
-                  <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-100 font-mono text-[10px]">
-                    <span className="text-slate-500 font-semibold shrink-0">
-                      {filenameParts.prefixPart}
-                    </span>
-                    <select
-                      aria-label="Select filename subject part"
-                      value={dropdownSubjectValue}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (val === '__PDF_SUBJECT__' && pdfSubject) {
-                          onSubjectChange(toSentenceCase(pdfSubject));
-                        } else if (val !== '__CUSTOM__') {
-                          onSubjectChange(val);
-                        }
-                      }}
-                      className="flex-1 min-w-[140px] max-w-full px-1.5 py-0.5 bg-blue-50 border border-blue-300 rounded text-[10px] font-sans font-semibold text-blue-900 focus:outline-none focus:border-blue-600 cursor-pointer"
-                    >
-                      {sentencePdfSubject && (
-                        <option value="__PDF_SUBJECT__">
-                          PDF Subject: {sentencePdfSubject}
-                        </option>
-                      )}
-                      {PRESET_FILENAME_SUBJECTS.map((preset) => (
-                        <option key={preset} value={toSentenceCase(preset)}>
-                          {preset}
-                        </option>
-                      ))}
-                      {dropdownSubjectValue === '__CUSTOM__' && (
-                        <option value="__CUSTOM__">
-                          Custom: {sentenceActiveSubject || 'Official issuance'}
-                        </option>
-                      )}
-                    </select>
-                    <span className="text-slate-500 font-semibold shrink-0">
-                      {filenameParts.suffixPart}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* PDF Subject source verification & quick adjustment */}
-              <div className="pt-0.5 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] font-semibold text-blue-900/80">
-                    Subject Part (Sentence case):
-                  </span>
-                  {isSubjectCustomized && onSubjectChange && pdfSubject && (
-                    <button
-                      type="button"
-                      onClick={() => onSubjectChange(pdfSubject)}
-                      className="text-[9px] font-semibold text-blue-700 hover:text-blue-900 flex items-center gap-0.5 underline"
-                      title={`Restore extracted PDF subject: ${sentencePdfSubject}`}
-                    >
-                      <RotateCcw className="w-2.5 h-2.5" />
-                      <span>Use PDF Subject</span>
-                    </button>
-                  )}
-                </div>
-                {onSubjectChange ? (
-                  <>
-                    <input
-                      type="text"
-                      value={activeSubjectText}
-                      onChange={(e) => onSubjectChange(e.target.value)}
-                      placeholder="Extracted from PDF Subject..."
-                      className="w-full px-2 py-1 text-[11px] bg-white border border-blue-200 rounded focus:outline-none focus:border-blue-500 text-slate-800 font-medium"
-                    />
-                    <div className="flex flex-wrap gap-1">
-                      {PRESET_FILENAME_SUBJECTS.map((preset) => {
-                        const isSelected =
-                          sentenceActiveSubject === toSentenceCase(preset);
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => onSubjectChange(toSentenceCase(preset))}
-                            className={`px-2 py-1 rounded text-[10px] font-medium border text-left transition-colors flex items-center gap-1 ${
-                              isSelected
-                                ? 'bg-blue-600 text-white border-blue-700 shadow-2xs font-semibold'
-                                : 'bg-white hover:bg-blue-100/70 text-slate-700 border-blue-200'
-                            }`}
-                            title={`Set subject to "${toSentenceCase(preset)}"`}
-                          >
-                            {isSelected && <Check className="w-2.5 h-2.5 shrink-0" />}
-                            <span>{preset}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-[10px] text-slate-700 font-medium truncate">
-                    {toSentenceCase(activeSubjectText || 'Official issuance')}
-                  </div>
-                )}
+              <div className="font-mono text-[10px] font-bold text-slate-900 bg-white p-1.5 rounded border border-blue-200/80 break-all">
+                {liveFilenamePreview}
               </div>
             </div>
           </div>
@@ -429,15 +288,15 @@ export const StampControls: React.FC<StampControlsProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
                   <History className="w-3 h-3 text-blue-600" />
-                  <span>Last Stamped & Downloaded</span>
+                  <span>Last Stamped & Downloaded (Click to Next)</span>
                 </span>
                 {onOpenTrackerModal && (
                   <button
                     type="button"
                     onClick={onOpenTrackerModal}
-                    className="text-[10px] font-semibold text-blue-600 hover:text-blue-800 underline"
+                    className="text-[10px] font-semibold text-blue-600 hover:text-blue-800 underline shrink-0"
                   >
-                    View Tracker ({trackerState.history.length})
+                    Tracker ({trackerState.history.length})
                   </button>
                 )}
               </div>
@@ -445,29 +304,40 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 {GOVERNMENT_DOC_TYPES.map((type) => {
                   const rec = trackerState.lastByType[type];
                   const nextNum = rec ? incrementDocumentNumber(rec.stampNumber, 1) : null;
+                  const canAutoNext = Boolean(rec && nextNum && onUseTrackedNumber);
                   return (
-                    <div
+                    <button
                       key={type}
-                      className="flex items-center justify-between gap-1 bg-white border border-slate-200 rounded px-1.5 py-1 text-[10px]"
-                      title={rec ? `${rec.filename} (${formatRelativeTime(rec.downloadedAt)})` : `No ${type} downloaded yet`}
+                      type="button"
+                      disabled={!canAutoNext}
+                      onClick={() => {
+                        if (canAutoNext && nextNum) {
+                          onUseTrackedNumber!(type, nextNum);
+                        }
+                      }}
+                      className={`flex items-center justify-between gap-1 rounded px-1.5 py-1 text-[10px] border text-left transition-all ${
+                        canAutoNext
+                          ? 'bg-white hover:bg-blue-50 border-slate-200 hover:border-blue-400 cursor-pointer group'
+                          : 'bg-white/60 border-slate-200/70 cursor-default'
+                      }`}
+                      title={
+                        rec && nextNum
+                          ? `${rec.filename} (${formatRelativeTime(rec.downloadedAt)}) — Click to auto-number next: ${nextNum}`
+                          : `No ${type} downloaded yet`
+                      }
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <span className="font-mono font-bold text-slate-700 block truncate text-[9px]">{type}</span>
-                        <span className={`font-mono font-bold ${rec ? 'text-blue-700' : 'text-slate-300'}`}>
+                        <span className={`font-mono font-bold ${rec ? 'text-slate-700' : 'text-slate-300'}`}>
                           {rec ? rec.stampNumber : '------'}
                         </span>
                       </div>
-                      {rec && nextNum && onUseTrackedNumber && (
-                        <button
-                          type="button"
-                          onClick={() => onUseTrackedNumber(type, nextNum)}
-                          className="px-1.5 py-0.5 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 rounded font-mono text-[9px] font-bold transition-colors shrink-0 flex items-center gap-0.5"
-                          title={`Set number to next ${type} (${nextNum})`}
-                        >
-                          <Plus className="w-2.5 h-2.5" />1
-                        </button>
+                      {rec && nextNum && (
+                        <span className="px-1.5 py-0.5 bg-blue-50 group-hover:bg-blue-600 text-blue-700 group-hover:text-white border border-blue-200 group-hover:border-blue-600 rounded font-mono text-[9px] font-bold transition-colors shrink-0">
+                          Next: {nextNum}
+                        </span>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -496,24 +366,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
               placeholder="002852"
               className="w-full h-11 bg-white border-2 border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 rounded-lg text-center font-mono text-xl font-bold tracking-wider text-slate-900 outline-none tabular-nums shadow-xs px-2"
             />
-          </div>
-
-          {/* Quick Special Characters & Symbol Toolbar */}
-          <div className="space-y-1">
-            <span className="text-[10px] text-slate-500 font-medium">Quick Special Characters:</span>
-            <div className="flex flex-wrap gap-1">
-              {QUICK_SYMBOLS.map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => handleInsertSymbol(sym)}
-                  className="px-2 py-0.5 bg-white hover:bg-blue-100 hover:text-blue-800 border border-slate-300 text-slate-700 font-mono text-xs font-semibold rounded transition-colors shadow-2xs"
-                  title={`Insert ${sym}`}
-                >
-                  {sym}
-                </button>
-              ))}
-            </div>
           </div>
 
           {/* Quick Increment / Decrement Steppers */}
@@ -625,34 +477,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
               </button>
             </form>
 
-            {/* Quick text presets */}
-            <div className="flex flex-wrap gap-1">
-              {[
-                {
-                  label: "Today's Date",
-                  value: new Date().toLocaleDateString('en-GB', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  }),
-                },
-                { label: 'RECEIVED', value: 'RECEIVED' },
-                { label: 'APPROVED', value: 'APPROVED' },
-                { label: 'CERTIFIED TRUE COPY', value: 'CERTIFIED TRUE COPY' },
-                { label: 'FOR COMPLIANCE', value: 'FOR COMPLIANCE' },
-              ].map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => onAddExtraText(preset.value)}
-                  className="px-2 py-0.5 text-[10px] font-medium bg-white hover:bg-blue-50 hover:text-blue-700 border border-slate-200 hover:border-blue-300 text-slate-700 rounded transition-colors"
-                  title={`Add "${preset.value}" text stamp`}
-                >
-                  + {preset.label}
-                </button>
-              ))}
-            </div>
-
             {/* List of added extra text stamps */}
             {extraTexts.length > 0 && (
               <div className="space-y-1.5 pt-1 border-t border-slate-200/80">
@@ -762,43 +586,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
           </div>
         </div>
 
-        {/* E. INK COLOR PICKER */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="font-semibold text-slate-800 flex items-center gap-1.5">
-              <Palette className="w-3.5 h-3.5 text-slate-500" />
-              <span>Stamp Ink Color</span>
-            </label>
-            <span className="text-[10px] font-mono text-slate-500">{activeTarget.color}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            {INK_COLORS.map((c) => (
-              <button
-                key={c.hex}
-                onClick={() => updateActiveTargetStyle({ color: c.hex })}
-                style={{ backgroundColor: c.hex }}
-                className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform ${
-                  activeTarget.color.toLowerCase() === c.hex.toLowerCase()
-                    ? 'ring-2 ring-offset-2 ring-blue-600 scale-110 shadow-sm'
-                    : 'hover:scale-105'
-                }`}
-                title={`${c.name} (${c.desc})`}
-              >
-                {activeTarget.color.toLowerCase() === c.hex.toLowerCase() && (
-                  <Check className="w-3.5 h-3.5 text-white" />
-                )}
-              </button>
-            ))}
-            <input
-              type="color"
-              value={activeTarget.color}
-              onChange={(e) => updateActiveTargetStyle({ color: e.target.value })}
-              className="w-7 h-7 rounded-full border-0 p-0 cursor-pointer overflow-hidden"
-              title="Custom Color"
-            />
-          </div>
-        </div>
-
         {/* F. TYPOGRAPHY & FRAME */}
         <div className="space-y-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
           <div>
@@ -893,7 +680,7 @@ export const StampControls: React.FC<StampControlsProps> = ({
           </div>
         </div>
 
-        {/* G. SIZE & ROTATION SLIDERS */}
+        {/* G. STAMP SIZE SLIDER */}
         <div className="space-y-3 pt-1 border-t border-slate-100">
           <div>
             <div className="flex justify-between items-center mb-1">
@@ -921,31 +708,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
                 title="Reset to 15pt standard"
               >
                 15pt
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <div className="flex justify-between items-center mb-1">
-              <span className="font-semibold text-slate-800">Rotation Angle</span>
-              <span className="font-mono text-slate-600">{activeTarget.rotation}°</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="range"
-                min="-15"
-                max="15"
-                step="0.5"
-                value={activeTarget.rotation}
-                onChange={(e) => updateActiveTargetStyle({ rotation: Number(e.target.value) })}
-                className="w-full accent-blue-600 cursor-pointer"
-              />
-              <button
-                onClick={() => updateActiveTargetStyle({ rotation: 0 })}
-                className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[10px] font-mono whitespace-nowrap"
-                title="Reset to 0°"
-              >
-                0°
               </button>
             </div>
           </div>

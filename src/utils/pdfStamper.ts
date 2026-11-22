@@ -194,7 +194,11 @@ function drawTextBlockOnPage(
 ) {
   const metrics = FONT_METRICS[fontKey] || FONT_METRICS.Courier;
   const textColor = hexToRgb(options.color);
-  const { width: pageWidth, height: pageHeight } = page.getSize();
+  const cropBox = page.getCropBox();
+  const originX = cropBox?.x ?? 0;
+  const originY = cropBox?.y ?? 0;
+  const pageWidth = cropBox?.width || page.getSize().width;
+  const pageHeight = cropBox?.height || page.getSize().height;
 
   const fullStampText = sanitizeForPdfFont(options.text) || ' ';
   const textWidth = font.widthOfTextAtSize(fullStampText, options.fontSize);
@@ -203,16 +207,16 @@ function drawTextBlockOnPage(
   const padX = STAMP_PAD_X_PT;
   const padY = STAMP_PAD_Y_PT;
 
-  const boxLeft = (options.xPercent / 100) * pageWidth;
+  const boxLeft = originX + (options.xPercent / 100) * pageWidth;
   const boxTopFromPageTop = (options.yPercent / 100) * pageHeight;
 
   const boxWidth = textWidth + padX * 2;
   const boxHeight = textHeight + padY * 2;
-  const boxBottomPdf = pageHeight - (boxTopFromPageTop + boxHeight);
+  const boxBottomPdf = originY + pageHeight - (boxTopFromPageTop + boxHeight);
 
   const capHeight = options.fontSize * metrics.capHeightRatio;
   const stampTextX = boxLeft + padX;
-  const stampTextY = pageHeight - (boxTopFromPageTop + padY + capHeight);
+  const stampTextY = originY + pageHeight - (boxTopFromPageTop + padY + capHeight);
   // Negate CSS clockwise degrees so PDF counter-clockwise rotation matches screen preview
   const pdfRotation = degrees(-options.rotation);
 
@@ -405,7 +409,7 @@ export async function embedImageSafely(
       // 3. Fallback to HTML canvas rendering
       if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return await new Promise<any>((resolve, reject) => {
-          const blob = new Blob([rawBytes.buffer as ArrayBuffer]);
+          const blob = new Blob([new Uint8Array(rawBytes)]);
           const url = URL.createObjectURL(blob);
           const img = new Image();
           img.onload = () => {

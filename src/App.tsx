@@ -87,7 +87,7 @@ export default function App() {
     opacity: 0.96,
     rotation: 0, // Clean 0° horizontal government alignment
     boxStyle: 'none',
-    padWithZeros: true,
+    padWithZeros: false,
     letterSpacing: 0,
     isStampDistressed: true,
     documentType: 'NONE',

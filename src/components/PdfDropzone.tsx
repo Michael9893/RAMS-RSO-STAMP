@@ -53,13 +53,13 @@ export const PdfDropzone: React.FC<PdfDropzoneProps> = ({
       <div className="text-center mb-8">
         <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-50 text-blue-700 text-xs font-semibold rounded-md mb-3 border border-blue-100">
           <Stamp className="w-3.5 h-3.5" />
-          <span>Official Document 6-Digit Numbering</span>
+          <span>Official Document Numbering</span>
         </div>
         <h1 className="text-2xl md:text-4xl font-extrabold text-slate-900 tracking-tight text-balance">
-          Stamp 6-Digit Document Numbers on Any PDF
+          Stamp Document Numbers on Any PDF
         </h1>
         <p className="mt-2 text-sm md:text-base text-slate-600 max-w-xl mx-auto">
-          Upload any official order, memo, or invoice. Adjust the 6-digit number by simply typing, drag to align on blank lines, and download your stamped PDF immediately.
+          Upload any official order, memo, or invoice. Adjust the document number by simply typing, drag to align on blank lines, and download your stamped PDF immediately.
         </p>
       </div>
 

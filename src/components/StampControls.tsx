@@ -19,7 +19,6 @@ import {
 import {
   StampConfig,
   ExtraTextStamp,
-  formatDocumentNumber,
   incrementDocumentNumber,
   GOVERNMENT_DOCUMENT_TYPES,
   GOVERNMENT_STANDARD_STAMP,
@@ -111,14 +110,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
     const rawValue = e.target.value;
     setTypedInput(rawValue);
     onStampChange({ number: rawValue });
-  };
-
-  const handleBlur = () => {
-    if (stamp.padWithZeros) {
-      const formatted = formatDocumentNumber(typedInput, true);
-      setTypedInput(formatted);
-      onStampChange({ number: formatted });
-    }
   };
 
   const handleIncrement = (amount: number) => {
@@ -361,9 +352,8 @@ export const StampControls: React.FC<StampControlsProps> = ({
               type="text"
               value={typedInput}
               onChange={handleNumberInputChange}
-              onBlur={handleBlur}
               maxLength={36}
-              placeholder="002852"
+              placeholder="2852"
               className="w-full h-11 bg-white border-2 border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 rounded-lg text-center font-mono text-xl font-bold tracking-wider text-slate-900 outline-none tabular-nums shadow-xs px-2"
             />
           </div>
@@ -401,28 +391,6 @@ export const StampControls: React.FC<StampControlsProps> = ({
             >
               002852
             </button>
-          </div>
-
-          {/* Auto 6-Digit Padding Option */}
-          <div className="flex items-center justify-between pt-1 text-slate-600">
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={stamp.padWithZeros}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  if (checked) {
-                    const padded = formatDocumentNumber(typedInput, true);
-                    setTypedInput(padded);
-                    onStampChange({ padWithZeros: checked, number: padded });
-                  } else {
-                    onStampChange({ padWithZeros: checked });
-                  }
-                }}
-                className="w-3.5 h-3.5 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
-              />
-              <span className="text-[11px] font-medium">Standard 6-digit zero padding (002852)</span>
-            </label>
           </div>
         </div>
 

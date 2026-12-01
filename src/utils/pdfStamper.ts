@@ -56,7 +56,7 @@ export const GOVERNMENT_STANDARD_STAMP: Partial<StampConfig> = {
   opacity: 0.96,
   rotation: 0,
   boxStyle: 'none',
-  padWithZeros: true,
+  padWithZeros: false,
   isStampDistressed: true,
 };
 
@@ -92,8 +92,8 @@ export function sanitizeForPdfFont(text: string): string {
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 }
 
-export function formatDocumentNumber(value: string, padNumericPart: boolean = true): string {
-  if (!value) return padNumericPart ? '000000' : '';
+export function formatDocumentNumber(value: string, padNumericPart: boolean = false): string {
+  if (!value) return '';
 
   if (!padNumericPart) {
     return value.slice(0, 36);
@@ -120,7 +120,7 @@ export function formatDocumentNumber(value: string, padNumericPart: boolean = tr
 export const formatSixDigits = formatDocumentNumber;
 
 export function incrementDocumentNumber(currentVal: string, incrementBy: number = 1): string {
-  if (!currentVal) return '000001';
+  if (!currentVal) return String(Math.max(1, incrementBy));
 
   // Match the last sequence of digits anywhere in the string
   const lastNumMatch = currentVal.match(/(.*?)(\d+)(.*?)$/);
@@ -128,14 +128,16 @@ export function incrementDocumentNumber(currentVal: string, incrementBy: number 
     const prefix = lastNumMatch[1];
     const digitsStr = lastNumMatch[2];
     const suffix = lastNumMatch[3];
-    const originalLen = digitsStr.length;
+    const hasLeadingZero = digitsStr.length > 1 && digitsStr.startsWith('0');
     const num = parseInt(digitsStr, 10);
     const nextNum = Math.max(0, num + incrementBy);
-    const nextDigitsStr = String(nextNum).padStart(originalLen, '0');
+    const nextDigitsStr = hasLeadingZero
+      ? String(nextNum).padStart(digitsStr.length, '0')
+      : String(nextNum);
     return `${prefix}${nextDigitsStr}${suffix}`;
   }
 
-  return `${currentVal}-${String(incrementBy).padStart(6, '0')}`;
+  return `${currentVal}-${incrementBy}`;
 }
 
 export const incrementSixDigitNumber = incrementDocumentNumber;
